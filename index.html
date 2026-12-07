@@ -41,6 +41,9 @@
   #hints{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 200px);z-index:5;background:rgba(0,0,0,.5);border-radius:10px;padding:6px 10px;font-size:12px;line-height:1.6;max-width:220px;pointer-events:none}
   #hints b{color:#ffc46b;font-weight:700}
   #holding{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:5;background:rgba(0,0,0,.55);border-radius:12px;padding:4px 12px;font-size:13px;pointer-events:none}
+  #stam{position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:6px;font-size:11px;background:rgba(0,0,0,.45);padding:4px 8px;border-radius:10px;pointer-events:none}
+  #stam i{display:block;width:90px;height:7px;background:rgba(255,255,255,.2);border-radius:4px;overflow:hidden}
+  #stam b{display:block;height:100%;width:100%;background:#5fd17a}
   #holding:empty,#hints span:empty{display:none}
   #toast{position:fixed;left:50%;top:60px;transform:translateX(-50%);background:rgba(0,0,0,.65);padding:7px 14px;border-radius:14px;font-size:13px;opacity:0;transition:opacity .3s;z-index:7;pointer-events:none;white-space:nowrap}
   #tags{position:fixed;inset:0;pointer-events:none;z-index:3}
@@ -77,10 +80,11 @@
     <button class="ab" id="b_throw">丟</button>
     <button class="ab" id="b_grab">拿／放</button>
     <button class="ab" id="b_use">使用</button>
-    <button class="ab" id="b_dash">衝刺</button>
+    <button class="ab" id="b_dash">跑<small style="display:block;font-size:10px;font-weight:400">點：衝刺<br>按住：跑步</small></button>
   </div>
   <div id="hints"><div><b>拿／放</b> <span id="h_grab"></span></div><div><b>使用</b>（按住）<span id="h_use"></span></div></div>
   <div id="holding"></div>
+  <div id="stam"><span>體力</span><i><b id="stamFill"></b></i></div>
   <div id="tags"></div>
   <div id="toast"></div>
 </div>

@@ -170,7 +170,7 @@ function startGame(r) {
 }
 
 // ---------- input: joystick + 4 buttons (keyboard for desktop testing)
-const input = { jx: 0, jz: 0, dash: false };
+const input = { jx: 0, jz: 0, dash: false, run: false };
 const joy = { id: null, ox: 0, oy: 0 };
 const JR = 60;
 $('joyZone').addEventListener('pointerdown', e => {
@@ -191,8 +191,8 @@ const joyEnd = e => { if (e.pointerId !== joy.id) return; joy.id = null; input.j
 $('joyZone').addEventListener('pointerup', joyEnd);
 $('joyZone').addEventListener('pointercancel', joyEnd);
 const keys = new Set();
-addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space') input.dash = true; if (e.code === 'KeyJ' && !e.repeat) press('grab'); if (e.code === 'KeyK' && !e.repeat) press('use'); if (e.code === 'KeyL' && !e.repeat) press('throw'); });
-addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('keydown', e => { keys.add(e.code); if ((e.code === 'Space' || e.code === 'ShiftLeft') && !e.repeat) { input.dash = true; input.run = true; } if (e.code === 'KeyJ' && !e.repeat) press('grab'); if (e.code === 'KeyK' && !e.repeat) press('use'); if (e.code === 'KeyL' && !e.repeat) press('throw'); });
+addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'Space' || e.code === 'ShiftLeft') input.run = false; });
 // grab / throw / use go to the host, which judges them for everyone
 function sendAct(k) {
   if (!started) return;
@@ -201,13 +201,13 @@ function sendAct(k) {
   if (k === 'useDown') me.useHeld = true; else if (k === 'useUp') me.useHeld = false;
 }
 function press(b) {
-  if (b === 'dash') { input.dash = true; return; }
+  if (b === 'dash') { input.dash = true; input.run = true; return; }
   sendAct(b === 'use' ? 'useDown' : b);
 }
 for (const b of ['grab', 'use', 'throw', 'dash']) {
   const el = $('b_' + b);
   el.addEventListener('pointerdown', e => { e.preventDefault(); el.classList.add('down'); el.setPointerCapture(e.pointerId); press(b); });
-  const up = () => { el.classList.remove('down'); if (b === 'use') sendAct('useUp'); };
+  const up = () => { el.classList.remove('down'); if (b === 'use') sendAct('useUp'); if (b === 'dash') input.run = false; };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
 }
@@ -236,7 +236,8 @@ canvas.addEventListener('pointerup', ptEnd); canvas.addEventListener('pointercan
 canvas.addEventListener('wheel', e => { setZoom(cam.dist * (1 + e.deltaY * 0.001)); e.preventDefault(); }, { passive: false });
 
 // ---------- movement
-const SPEED = 3.0, DASH = 8.0;
+// walk 3.6 m/s; tap = short dash, hold = run. Both use stamina (體力); heavy loads can't run.
+const SPEED = 3.6, RUN = 6.0, DASH = 10.0;
 function stepMe(dt) {
   let jx = input.jx, jz = input.jz;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) jx -= 1;
@@ -244,21 +245,27 @@ function stepMe(dt) {
   if (keys.has('KeyW') || keys.has('ArrowUp')) jz -= 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) jz += 1;
   const l = Math.hypot(jx, jz); if (l > 1) { jx /= l; jz /= l; }
-  moveActor(me, jx, jz, input.dash, dt);
+  moveActor(me, jx, jz, input.dash, dt, input.run);
   input.dash = false;
 }
-function moveActor(p, jx, jz, dash, dt) {
+function moveActor(p, jx, jz, dash, dt, run) {
+  if (p.stam == null) p.stam = 100;
   p.dashCd = Math.max(0, p.dashCd - dt);
-  if (dash && p.dashCd <= 0) { p.dashT = 0.18; p.dashCd = 0.9; }
-  const mag = Math.hypot(jx, jz);
   const held = p.hold ? Sim.S.items.get(p.hold) : null;
   const heavy = held && Sim.ITEM[held.type].heavy;
-  if (heavy) p.dashT = 0;
-  let sp = SPEED * Math.min(1, mag) * (heavy ? 0.6 : 1);
+  if (dash && !heavy && p.dashCd <= 0 && p.stam >= 10) { p.dashT = 0.25; p.dashCd = 0.6; p.stam -= 10; }
+  const mag = Math.hypot(jx, jz);
+  const running = run && !heavy && mag > 0.3 && p.stam > 0;
+  let sp = (running ? RUN : SPEED) * Math.min(1, mag) * (heavy ? 0.6 : 1);
   if (p.dashT > 0) { p.dashT -= dt; sp = DASH; if (mag < 0.1) { jx = Math.sin(p.yaw); jz = Math.cos(p.yaw); } }
+  if (running) { p.stam = Math.max(0, p.stam - 14 * dt); p.restT = 0; }
+  else { p.restT = (p.restT || 0) + dt; if (p.restT > 0.8) p.stam = Math.min(100, p.stam + (heavy ? 4 : 18) * dt); }
+  if (heavy && mag > 0.3) p.stam = Math.max(0, p.stam - 3 * dt);
   const n = Math.hypot(jx, jz) || 1;
-  // camera looks north (-z), so the stick maps straight onto world x/z
-  const [x, y, z] = Wd.moveChar(p.x, p.y, p.z, jx / n * sp * dt, jz / n * sp * dt);
+  // camera looks north (-z), so the stick maps straight onto world x/z; sub-steps keep collisions solid at low fps
+  const steps = Math.ceil(dt / 0.03);
+  let x = p.x, y = p.y, z = p.z;
+  for (let s = 0; s < steps; s++) [x, y, z] = Wd.moveChar(x, y, z, jx / n * sp * dt / steps, jz / n * sp * dt / steps);
   const moved = Math.hypot(x - p.x, z - p.z);
   if (mag > 0.15 || p.dashT > 0) p.yaw = Math.atan2(jx, jz);
   p.x = x; p.y = y; p.z = z; p.mv = moved / dt;
@@ -344,6 +351,9 @@ function updateHints(dt) {
   $('h_use').textContent = u ? u.label : '';
   $('h_grab').textContent = g ? g.label : '';
   const held = me.hold ? Sim.S.items.get(me.hold) : null;
+  const st = me.stam == null ? 100 : me.stam;
+  $('stamFill').style.width = st + '%';
+  $('stamFill').style.background = st < 25 ? '#e5533d' : '#5fd17a';
   $('holding').textContent = held ? '手上：' + Sim.ITEM[held.type].name + (held.type === 'kettle' ? `（水 ${held.water}/3${held.heat >= 1 ? '，滾了' : ''}）` : '') : '';
 }
 
@@ -374,7 +384,7 @@ function updateTags() {
 // ---------- main loop
 let resScale = 0.6, lastT = performance.now(), frames = 0, fpsT = 0, sendT = 0, phase = 1, lightning = 0, nextLightning = 4;
 function frame(now) {
-  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  const dt = Math.min(0.12, (now - lastT) / 1000); lastT = now;
   frames++; fpsT += dt;
   if (fpsT >= 1) {
     const fps = frames / fpsT; frames = 0; fpsT = 0;
