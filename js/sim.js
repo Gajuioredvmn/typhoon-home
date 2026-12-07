@@ -17,21 +17,21 @@ export const TYPES = Object.keys(ITEM);
 // stations, house-local coords (lx along the street, lz inward from the front wall)
 const F = Wd.FLOOR, G = Wd.GROUND;
 const ST_DEF = [
-  { k: 'planks', name: '木板堆', lx: 5.1, lz: 3.95, y: F + 0.35, kind: 'dispenser', gives: 'plank', stock: 8 },
-  { k: 'bench', name: '工作台', lx: 5.45, lz: 4.57, y: F + 0.82, kind: 'bench' },
-  { k: 'stove', name: '瓦斯爐', lx: 2.8, lz: 7.0, y: F + 0.93, kind: 'stove' },
-  { k: 'sink', name: '水槽', lx: 0.85, lz: 6.95, y: F + 0.86, kind: 'sink' },
-  { k: 'cups', name: '泡麵', lx: 1.9, lz: 6.95, y: F + 0.87, kind: 'dispenser', gives: 'cup', stock: 6 },
-  { k: 'gen', name: '發電機', lx: -1.15, lz: 3.3, y: G + 0.56, kind: 'gen', outdoor: true },
-  { k: 'sand', name: '沙堆', lx: 15.8, lz: 3.0, y: G + 0.3, kind: 'sand', outdoor: true, r: 1.5 },
-  { k: 'door', name: '大門', lx: 2.0, lz: -0.6, y: G, kind: 'door', outdoor: true },
+  { k: 'planks', name: '木板堆', lx: 27.45, lz: 4.4, y: F + 0.35, kind: 'dispenser', gives: 'plank', stock: 10 },
+  { k: 'bench', name: '工作台', lx: 26.4, lz: 6.6, y: F + 0.82, kind: 'bench' },
+  { k: 'stove', name: '瓦斯爐', lx: 3.6, lz: 14.5, y: F + 0.93, kind: 'stove' },
+  { k: 'sink', name: '水槽', lx: 1.0, lz: 14.45, y: F + 0.86, kind: 'sink' },
+  { k: 'cups', name: '泡麵', lx: 2.8, lz: 14.45, y: F + 0.87, kind: 'dispenser', gives: 'cup', stock: 8 },
+  { k: 'gen', name: '發電機', lx: 29.25, lz: 3.3, y: G + 0.56, kind: 'gen', outdoor: true },
+  { k: 'sand', name: '沙堆', lx: -1.8, lz: 7.5, y: G + 0.3, kind: 'sand', outdoor: true, r: 1.6 },
+  { k: 'door', name: '大門', lx: 12.3, lz: -0.9, y: G, kind: 'door', outdoor: true },
 ];
 
 // family members (same in both houses); placeholder walking loops until the family system arrives
 export const FAMILY = [
-  { key: 'g', name: '阿嬤', path: [[11.7, 5.0], [11.7, 6.9]], speed: 0.45 },
-  { key: 'k', name: '小孩', path: [[5.4, 1.0], [5.4, 3.0]], speed: 1.6 },
-  { key: 'd', name: '狗', path: [[1.0, 4.2], [3.6, 4.2]], speed: 1.8 },
+  { key: 'g', name: '阿嬤', path: [[10.5, 4.2], [14.0, 4.2]], speed: 0.45 },
+  { key: 'k', name: '小孩', path: [[9.0, 9.2], [16.0, 9.2]], speed: 1.6 },
+  { key: 'd', name: '狗', path: [[1.5, 9.0], [5.5, 9.0]], speed: 1.8 },
 ].map(f => ({ ...f, len: Math.hypot(f.path[1][0] - f.path[0][0], f.path[1][1] - f.path[0][1]) }));
 export function familyPose(h, f, t) {
   let d = (t * f.speed) % (f.len * 2); const back = d > f.len; if (back) d = 2 * f.len - d;
@@ -53,10 +53,10 @@ export function initSim() {
       S.st.push({ ...d, h: h.id, x, z, stockLeft: d.stock || 0 });
     }
     const add = (type, lx, lz, y, on) => { const [x, z] = Wd.toWorld(h, lx, lz); newItem(type, x, y, z, on ? stKey(h.id, on) : null); };
-    add('kettle', 2.8, 7.0, F + 0.93, 'stove');
-    add('kit', 1.6, 4.8, F + 0.75);
-    add('fuel', -1.5, 4.05, G);
-    add('fuel', -1.1, 4.05, G);
+    add('kettle', 3.6, 14.5, F + 0.93, 'stove');
+    add('kit', 12.5, 11.0, F + 0.78);
+    add('fuel', 29.0, 4.3, G);
+    add('fuel', 29.4, 4.3, G);
   }
 }
 const stKey = (h, k) => h + ':' + k;
@@ -70,7 +70,11 @@ function itemOn(h, k) { const key = stKey(h, k); for (const it of S.items.values
 
 // is a point inside one of the houses (throwing only works indoors)
 export function indoors(x, z) {
-  return x > 9.2 && x < 22.8 && ((z > 22.2 && z < 29.3) || (z > 0.7 && z < 7.8));
+  for (const h of Wd.houses) {
+    const a = Wd.toWorld(h, 0.2, 0.2), b = Wd.toWorld(h, Wd.HW - 0.2, Wd.HD - 0.2);
+    if (x > Math.min(a[0], b[0]) && x < Math.max(a[0], b[0]) && z > Math.min(a[1], b[1]) && z < Math.max(a[1], b[1])) return true;
+  }
+  return false;
 }
 function fwd(p) { return [Math.sin(p.yaw), Math.cos(p.yaw)]; }
 function near(p, x, z, r) { return Math.hypot(p.x - x, p.z - z) <= r; }
@@ -83,7 +87,7 @@ function windowSpots(team) {
     if (w.house !== team || w.boarded) return;
     const h = Wd.houses[w.house];
     const am = (w.a0 + w.a1) / 2;
-    const m = w.wall === 'front' ? [am, 0.6] : w.wall === 'back' ? [am, 6.9] : w.wall === 'left' ? [0.6, am] : [13.4, am];
+    const m = w.wall === 'front' ? [am, 0.6] : w.wall === 'back' ? [am, Wd.HD - 0.6] : w.wall === 'left' ? [0.6, am] : [Wd.HW - 0.6, am];
     const [x, z] = Wd.toWorld(h, m[0], m[1]);
     out.push({ i, x, z });
   });
@@ -234,7 +238,7 @@ export function hostTick(dt, players) {
     }
     if (!it.flying) continue;
     const m = Wd.vget(Math.floor(nx / Wd.vs), Math.floor(ny / Wd.vs), Math.floor(nz / Wd.vs));
-    if (m && Wd.PAL[m][3] !== 4 && Wd.PAL[m][3] !== 1) {
+    if (m && (Wd.PAL[m][3] % 16) !== 4 && (Wd.PAL[m][3] % 16) !== 1) {
       it.flying = false; it.vx = it.vy = it.vz = 0;
       it.y = Wd.groundAt(it.x, it.z, it.y + 0.2);
     } else { it.x = nx; it.y = ny; it.z = nz; }

@@ -4,9 +4,10 @@ import * as Wd from './world.js';
 import { v3, perspective, lookAt, mmul, minv } from './mathx.js';
 
 let device, ctx, format, voxTex, brkTex, hmapBuf, instBuf, uBuf, palBuf, bindGroup, depthTex, bgl;
-let pipeFull, pipeCube, pipeRain;
+let staticBuf = null, staticCount = 0, bindStatic = null;
+let pipeFull, pipeCube, pipeRain, pipeSplash;
 export const MAX_INST = 4096;
-const uData = new Float32Array(276);
+const uData = new Float32Array(468);
 export const instData = new Float32Array(MAX_INST * 16);
 export let instCount = 0;
 export let gpuName = '';
@@ -49,6 +50,7 @@ export async function initGPU(canvas) {
   pipeFull = device.createRenderPipeline({ layout, vertex: { module: mod, entryPoint: 'vsFull' }, fragment: { module: mod, entryPoint: 'fsMain', targets: [{ format }] }, primitive: { topology: 'triangle-list' }, depthStencil: ds(true, 'always') });
   pipeCube = device.createRenderPipeline({ layout, vertex: { module: mod, entryPoint: 'vsCube' }, fragment: { module: mod, entryPoint: 'fsCube', targets: [{ format }] }, primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil: ds(true, 'less') });
   pipeRain = device.createRenderPipeline({ layout, vertex: { module: mod, entryPoint: 'vsRain' }, fragment: { module: mod, entryPoint: 'fsRain', targets: [{ format, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] }, primitive: { topology: 'triangle-list' }, depthStencil: ds(false, 'less') });
+  pipeSplash = device.createRenderPipeline({ layout, vertex: { module: mod, entryPoint: 'vsSplash' }, fragment: { module: mod, entryPoint: 'fsRain', targets: [{ format, blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] }, primitive: { topology: 'triangle-list' }, depthStencil: ds(false, 'less') });
   uBuf = device.createBuffer({ size: uData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   palBuf = device.createBuffer({ size: Wd.palData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(palBuf, 0, Wd.palData);
@@ -65,14 +67,26 @@ export function uploadWorld() {
   device.queue.writeTexture({ texture: brkTex }, Wd.bricks, { bytesPerRow: BX, rowsPerImage: BY }, [BX, BY, BZ]);
   hmapBuf = device.createBuffer({ size: Wd.hmap.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(hmapBuf, 0, Wd.hmap);
-  bindGroup = device.createBindGroup({ layout: bgl, entries: [
+  bindGroup = makeBind(instBuf);
+  if (staticBuf) bindStatic = makeBind(staticBuf);
+}
+function makeBind(boxes) {
+  return device.createBindGroup({ layout: bgl, entries: [
     { binding: 0, resource: { buffer: uBuf } },
     { binding: 1, resource: { buffer: palBuf } },
     { binding: 2, resource: voxTex.createView() },
     { binding: 3, resource: brkTex.createView() },
     { binding: 4, resource: { buffer: hmapBuf } },
-    { binding: 5, resource: { buffer: instBuf } },
+    { binding: 5, resource: { buffer: boxes } },
   ] });
+}
+// grass, neighbourhood and hills: uploaded once
+export function setStaticBoxes(data, count) {
+  if (staticBuf) staticBuf.destroy();
+  staticBuf = device.createBuffer({ size: Math.max(64, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(staticBuf, 0, data);
+  staticCount = count;
+  if (voxTex) bindStatic = makeBind(staticBuf);
 }
 
 export function flushEdits() {
@@ -106,7 +120,7 @@ export function setCamera(canvas, cam) {
   const aspect = canvas.width / canvas.height;
   const eye = [cam.tx, cam.ty + Math.sin(cam.pitch) * cam.dist, cam.tz + Math.cos(cam.pitch) * cam.dist];
   const fovy = aspect >= 1 ? 40 * Math.PI / 180 : 2 * Math.atan(Math.tan(28 * Math.PI / 180) / aspect);
-  VP = mmul(perspective(fovy, aspect, 0.3, 200), lookAt(eye, [cam.tx, cam.ty, cam.tz], [0, 1, 0]));
+  VP = mmul(perspective(fovy, aspect, 0.3, 600), lookAt(eye, [cam.tx, cam.ty, cam.tz], [0, 1, 0]));
   invVP = minv(VP); camPos = eye;
 }
 export function project(p) {
@@ -136,14 +150,14 @@ export function draw(env) {
   } else uData.set([0, 0, 0, 0], 64);
   const lamps = Wd.lamps;
   uData.set([ph.power ? lamps.length : 0, ph.exp, ph.rain, ph.wind], 72);
-  uData.set([0, 0, -ph.wind, 14], 76);
+  uData.set([0, 0, -ph.wind, 18], 76);
   uData.set([env.rainCx, env.cutZ, env.rainCz, 6000], 80);
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 24; i++) {
     const L = lamps[i]; if (!L) continue;
-    uData.set([L.pos[0], L.pos[1], L.pos[2], 5.5], 84 + i * 4);
-    uData.set([3.2, 2.5, 1.6, 0], 132 + i * 4);
-    uData.set([L.min[0], L.min[1], L.min[2], 0], 180 + i * 4);
-    uData.set([L.max[0], L.max[1], L.max[2], 0], 228 + i * 4);
+    uData.set([L.pos[0], L.pos[1], L.pos[2], 7.0], 84 + i * 4);
+    uData.set([3.2, 2.5, 1.6, 0], 180 + i * 4);
+    uData.set([L.min[0], L.min[1], L.min[2], 0], 276 + i * 4);
+    uData.set([L.max[0], L.max[1], L.max[2], 0], 372 + i * 4);
   }
   device.queue.writeBuffer(uBuf, 0, uData);
   if (instCount) device.queue.writeBuffer(instBuf, 0, instData, 0, instCount * 16);
@@ -155,7 +169,8 @@ export function draw(env) {
   pass.setBindGroup(0, bindGroup);
   pass.setPipeline(pipeFull); pass.draw(3);
   if (instCount) { pass.setPipeline(pipeCube); pass.draw(36, instCount); }
-  if (ph.rain) { pass.setPipeline(pipeRain); pass.draw(6, 4000); }
+  if (staticCount && bindStatic) { pass.setPipeline(pipeCube); pass.setBindGroup(0, bindStatic); pass.draw(36, staticCount); pass.setBindGroup(0, bindGroup); }
+  if (ph.rain) { pass.setPipeline(pipeRain); pass.draw(6, 4000); pass.setPipeline(pipeSplash); pass.draw(6, 1800); }
   pass.end();
   device.queue.submit([enc.finish()]);
 }

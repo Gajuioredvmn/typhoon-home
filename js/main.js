@@ -3,6 +3,7 @@ import * as Wd from './world.js';
 import * as R from './render.js';
 import { hostRoom, joinRoom } from './net.js';
 import * as Sim from './sim.js';
+import { buildEnv } from './env.js';
 import { v3, quatAxisAngle, quatMul, qrotJS } from './mathx.js';
 
 const $ = id => document.getElementById(id);
@@ -15,9 +16,9 @@ const SLOT_COLOR = [[0.82, 0.16, 0.12], [0.95, 0.72, 0.1], [0.16, 0.36, 0.82], [
 const SLOT_CSS = ['#d23a2a', '#e6b21a', '#2e5ed6', '#2f9e4c'];
 const AI_NAMES = ['AI 阿明', 'AI 小美', 'AI 阿華', 'AI 小強'];
 // spawn spots in each house (local coords: lx along the street, lz from the front wall)
-const SPAWN = [[1.6, 1.3], [5.6, 1.3]];
+const SPAWN = [[11.0, 2.2], [13.6, 2.2]];
 // spots AI teammates wander between (inside the house, clear of furniture)
-const WANDER = [[1.0, 1.0], [6.2, 1.0], [6.2, 2.2], [1.2, 2.2], [1.0, 4.1], [3.8, 4.1], [3.8, 6.1], [0.9, 6.1], [5.6, 3.9], [7.8, 0.9], [13.0, 0.9], [12.0, 2.6], [8.0, 4.0], [12.2, 6.8], [11.8, 5.2]];
+const WANDER = [[11.0, 1.5], [14.0, 2.5], [9.5, 4.5], [16.5, 4.5], [9.0, 8.5], [15.5, 8.5], [10.0, 13.5], [15.0, 13.5], [3.5, 9.0], [3.5, 12.5], [4.0, 3.0], [5.0, 1.0], [20.0, 3.0], [21.0, 1.0], [25.5, 4.0], [25.0, 10.5], [20.5, 13.5], [-1.0, 2.0], [29.5, 1.5]];
 
 let role = null;          // 'host' | 'client'
 let myId = null;
@@ -142,7 +143,7 @@ function clientOnData(m) {
     Sim.unpackState(m.w);
     for (const s of m.ps) {
       const p = players.get(s[0]); if (!p) continue;
-      p.hold = s[6]; p.useProg = s[7];
+      p.hold = s[6]; p.useProg = s[7]; p.useAct = s[8];
       if (s[0] === myId) continue;
       p.tx = s[1]; p.ty = s[2]; p.tz = s[3]; p.tyaw = s[4]; p.mv = s[5];
     }
@@ -284,19 +285,70 @@ function stepAI(p, dt) {
 
 // ---------- drawing characters (temporary block people)
 const SKIN = [0.9, 0.72, 0.58].map(S2L), PANTS = [0.12, 0.13, 0.18].map(S2L), HAIR = [0.03, 0.03, 0.03];
-function drawPerson(x, y, z, yaw, col, scale, phase, moving, hood, hair) {
+// Block characters: face, hands, hooded raincoat, rain boots, and poses for walking, running, carrying and each job.
+// o: { col, scale, phase, speed (m/s), carry, act, t, kind: 'player'|'grandma'|'kid', hair }
+const EYE = [0.03, 0.03, 0.04], MOUTH = [0.35, 0.06, 0.06].map(S2L), BOOT = [0.12, 0.16, 0.3].map(S2L), SHIRT_K = [0.95, 0.5, 0.12].map(S2L);
+function drawPerson(x, y, z, yaw, o) {
+  const sc = o.scale || 1, t = o.t;
   const q = quatAxisAngle([0, 1, 0], yaw);
-  const sw = moving ? Math.sin(phase) : 0;
-  const at = (a, b, c) => { const r = qrotJS(q, [a * scale, b * scale, c * scale]); return [x + r[0], y + r[1], z + r[2]]; };
-  const B = (a, b, c, sx, sy, sz, cl) => R.pushBox(at(a, b, c), [sx * scale, sy * scale, sz * scale], q, cl);
-  B(-0.09, 0.4, sw * 0.12, 0.13, 0.8, 0.15, PANTS);
-  B(0.09, 0.4, -sw * 0.12, 0.13, 0.8, 0.15, PANTS);
-  B(0, 1.1, 0, 0.38, 0.62, 0.24, col);
-  B(-0.25, 1.1, -sw * 0.12, 0.1, 0.56, 0.12, col);
-  B(0.25, 1.1, sw * 0.12, 0.1, 0.56, 0.12, col);
-  B(0, 1.58, 0, 0.27, 0.28, 0.26, SKIN);
-  B(0, 1.73, -0.02, 0.29, 0.08, 0.28, hair || HAIR);
-  if (hood) B(0, 1.66, -0.1, 0.3, 0.2, 0.1, col);
+  const running = o.speed > 4.2, moving = o.speed > 0.3;
+  const amp = running ? 0.85 : moving ? 0.5 : 0;
+  const sw = Math.sin(o.phase) * amp;
+  let lean = running ? 0.18 : 0;
+  let armL = -sw, armR = sw, legL = sw, legR = -sw;
+  // job poses
+  const k = t * 12;
+  switch (o.act) {
+    case 'saw': armR = -1.3 + Math.sin(k * 1.3) * 0.45; armL = -1.0; break;
+    case 'board': armR = -2.3 + Math.abs(Math.sin(k)) * 1.1; armL = -1.5; break;
+    case 'fill': lean = 0.45; armR = armL = -0.7 + Math.sin(k * 0.8) * 0.35; break;
+    case 'start': armR = -0.4 - Math.max(0, Math.sin(k * 0.6)) * 1.3; armL = -0.6; lean = 0.15; break;
+    case 'bag': case 'refuel': case 'water': case 'brew': armR = armL = -1.1 + Math.sin(k * 0.5) * 0.1; lean = 0.12; break;
+    case 'feed': case 'bandage': armR = armL = -1.0 + Math.sin(k * 0.4) * 0.15; lean = 0.2; break;
+  }
+  if (o.carry && !o.act) { armL = armR = -1.35; }
+  const qb = quatMul(q, quatAxisAngle([1, 0, 0], lean));
+  const at = (qq, a, b, c) => { const r = qrotJS(qq, [a * sc, b * sc, c * sc]); return [x + r[0], y + r[1], z + r[2]]; };
+  const B = (qq, a, b, c, sx, sy, sz, cl) => R.pushBox(at(qq, a, b, c), [sx * sc, sy * sc, sz * sc], qq, cl);
+  // limb hanging from a pivot, swung around the local x axis
+  const limb = (base, px, py, pz, ang, len, w, d, cl, endCl, endLen) => {
+    const ql = quatMul(base, quatAxisAngle([1, 0, 0], ang));
+    const pv = qrotJS(base, [px * sc, py * sc, pz * sc]);
+    const c = qrotJS(ql, [0, -len / 2 * sc, 0]);
+    R.pushBox([x + pv[0] + c[0], y + pv[1] + c[1], z + pv[2] + c[2]], [w * sc, len * sc, d * sc], ql, cl);
+    if (endCl) { const e = qrotJS(ql, [0, -(len + endLen / 2) * sc, 0]); R.pushBox([x + pv[0] + e[0], y + pv[1] + e[1], z + pv[2] + e[2]], [w * 0.95 * sc, endLen * sc, d * 1.05 * sc], ql, endCl); }
+  };
+  const isP = o.kind === 'player', isK = o.kind === 'kid', isG = o.kind === 'grandma';
+  const coat = o.col, legCol = isP ? PANTS : isG ? [0.25, 0.22, 0.2].map(S2L) : [0.2, 0.3, 0.55].map(S2L);
+  // legs (+ rain boots for players)
+  limb(q, -0.09, 0.82, 0, legL, isP ? 0.56 : 0.7, 0.13, 0.15, legCol, isP ? BOOT : [0.15, 0.15, 0.15], isP ? 0.26 : 0.12);
+  limb(q, 0.09, 0.82, 0, legR, isP ? 0.56 : 0.7, 0.13, 0.15, legCol, isP ? BOOT : [0.15, 0.15, 0.15], isP ? 0.26 : 0.12);
+  // torso (players: raincoat down to the thighs)
+  B(qb, 0, isP ? 1.05 : 1.12, 0, 0.38, isP ? 0.72 : 0.6, 0.24, coat);
+  if (isP) B(qb, 0, 1.05, 0.121, 0.03, 0.6, 0.01, [coat[0] * 0.6, coat[1] * 0.6, coat[2] * 0.6]);   // zip
+  // arms with hands
+  limb(qb, -0.25, 1.36, 0, armL, 0.48, 0.1, 0.12, coat, SKIN, 0.1);
+  limb(qb, 0.25, 1.36, 0, armR, 0.48, 0.1, 0.12, coat, SKIN, 0.1);
+  // head and face
+  const hs = isK ? 1.18 : 1;
+  const hy = isP ? 1.58 : 1.56;
+  B(qb, 0, hy, 0.01, 0.27 * hs, 0.28 * hs, 0.26 * hs, SKIN);
+  const fz = 0.01 + 0.13 * hs + 0.006;
+  B(qb, -0.06 * hs, hy + 0.02 * hs, fz, EYE[0] * hs, EYE[1] * 1.4 * hs, 0.012, [0.02, 0.02, 0.02]);
+  B(qb, 0.06 * hs, hy + 0.02 * hs, fz, EYE[0] * hs, EYE[1] * 1.4 * hs, 0.012, [0.02, 0.02, 0.02]);
+  B(qb, 0, hy - 0.07 * hs, fz, 0.07 * hs, 0.018, 0.012, MOUTH);
+  if (isP) {
+    // hood around the head (top, back and sides), face left open
+    B(qb, 0, hy + 0.16 * hs, -0.01, 0.31 * hs, 0.06, 0.3 * hs, coat);
+    B(qb, 0, hy, -0.13 * hs - 0.02, 0.31 * hs, 0.32 * hs, 0.05, coat);
+    B(qb, -0.15 * hs, hy, -0.01, 0.03, 0.3 * hs, 0.28 * hs, coat);
+    B(qb, 0.15 * hs, hy, -0.01, 0.03, 0.3 * hs, 0.28 * hs, coat);
+  } else {
+    const hair = o.hair || HAIR;
+    B(qb, 0, hy + 0.15 * hs, -0.01, 0.29 * hs, 0.07, 0.28 * hs, hair);
+    B(qb, 0, hy + 0.02, -0.12 * hs - 0.02, 0.29 * hs, 0.26 * hs, 0.05, hair);
+    if (isG) B(qb, 0, hy + 0.1, -0.2, 0.12, 0.12, 0.1, hair);   // grandma's bun
+  }
 }
 function drawDog(x, y, z, yaw, col, phase) {
   const q = quatAxisAngle([0, 1, 0], yaw);
@@ -314,7 +366,7 @@ function drawFamily(t) {
   for (const h of Wd.houses) for (const f of Sim.FAMILY) {
     const q = Sim.familyPose(h, f, t);
     if (f.key === 'd') drawDog(q.x, Wd.FLOOR, q.z, q.yaw, FAM_COL.d, t * 12);
-    else drawPerson(q.x, Wd.FLOOR, q.z, q.yaw, FAM_COL[f.key], f.key === 'k' ? 0.68 : 0.92, t * f.speed * 6, true, false, f.key === 'g' ? [0.75, 0.75, 0.75].map(S2L) : null);
+    else drawPerson(q.x, Wd.FLOOR, q.z, q.yaw, { col: f.key === 'k' ? SHIRT_K : FAM_COL[f.key], scale: f.key === 'k' ? 0.66 : 0.92, phase: t * f.speed * 6, speed: f.speed, t, kind: f.key === 'k' ? 'kid' : 'grandma', hair: f.key === 'g' ? [0.78, 0.78, 0.78].map(S2L) : null });
   }
 }
 
@@ -404,6 +456,7 @@ function frame(now) {
       for (const p of players.values()) {
         Sim.useTick(p, dt, p._tell || (() => {}), hostEvent);
         p.useProg = p.use ? Math.min(1, p.use.t / p.use.need) : 0;
+        p.useAct = p.use ? p.use.act : '';
       }
       Sim.hostTick(dt, players);
       gameTime = Sim.S.time;
@@ -419,7 +472,7 @@ function frame(now) {
     sendT += dt;
     if (sendT >= 0.05) {
       sendT = 0;
-      if (role === 'host') broadcast({ t: 'snap', time: gameTime, w: Sim.packState(), ps: [...players.entries()].map(([id, p]) => [id, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +p.yaw.toFixed(3), +p.mv.toFixed(2), p.hold, +p.useProg.toFixed(2)]) });
+      if (role === 'host') broadcast({ t: 'snap', time: gameTime, w: Sim.packState(), ps: [...players.entries()].map(([id, p]) => [id, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +p.yaw.toFixed(3), +p.mv.toFixed(2), p.hold, +p.useProg.toFixed(2), p.useAct || '']) });
       else if (hostConn && hostConn.open) hostConn.send({ t: 'st', x: me.x, y: me.y, z: me.z, yaw: me.yaw, mv: me.mv });
     }
     // camera follows you
@@ -432,7 +485,10 @@ function frame(now) {
   R.resize(canvas, resScale);
   R.setCamera(canvas, cam);
   R.clearBoxes();
-  for (const [id, p] of players) drawPerson(p.x, p.y, p.z, p.yaw, SLOT_COLOR[p.slot], 1, gameTime * 9 + p.slot, p.mv > 0.3, true);
+  for (const [id, p] of players) {
+    p.walkPh = (p.walkPh || 0) + dt * (p.mv > 4.2 ? 13 : 9);
+    drawPerson(p.x, p.y, p.z, p.yaw, { col: SLOT_COLOR[p.slot], phase: p.walkPh, speed: p.mv, carry: !!p.hold, act: p.useProg > 0 ? p.useAct : '', t: gameTime, kind: 'player' });
+  }
   drawFamily(gameTime);
   if (started) { drawItems(gameTime); updateHints(dt); }
   R.flushEdits();
@@ -451,6 +507,9 @@ window.dbg = { Sim, Wd, act: k => sendAct(k), toastText: () => $('toast').textCo
     await R.initGPU(canvas);
     Wd.buildWorld(0.1);
     R.uploadWorld();
+    const env = buildEnv();
+    R.setStaticBoxes(env.data, env.count);
+    window.envInfo = { boxes: env.count, grass: env.grassCount };
     requestAnimationFrame(frame);
   } catch (e) { showMsg(e.message); }
 })();
