@@ -12,21 +12,6 @@ export function buildEnv() {
   const r = rng(20261207);
   const Q0 = [0, 0, 0, 1];
 
-  // ---- grass blades and wild flowers on open grass (not under anything)
-  const greens = [L([0.33, 0.55, 0.2]), L([0.42, 0.62, 0.24]), L([0.28, 0.48, 0.18]), L([0.5, 0.6, 0.26])];
-  const flowers = [L([0.9, 0.2, 0.2]), L([0.95, 0.85, 0.25]), L([0.95, 0.95, 0.95]), L([0.6, 0.35, 0.8])];
-  const top = Math.round(Wd.GROUND / Wd.vs) - 1;
-  const step = 0.3;
-  for (let z = 0.2; z < Wd.D - 0.2; z += step) for (let x = 0.2; x < Wd.W - 0.2; x += step) {
-    const px = x + (r() - 0.5) * step, pz = z + (r() - 0.5) * step;
-    const i = Math.floor(px / Wd.vs), k = Math.floor(pz / Wd.vs);
-    if (Wd.vget(i, top, k) !== 1) continue;
-    if (Math.abs(Wd.hmap[i + Wd.NX * k] - Wd.GROUND) > 0.01) continue;
-    const h = 0.12 + r() * 0.2;
-    const q = quatMul(quatAxisAngle([0, 1, 0], r() * Math.PI), quatAxisAngle([1, 0, 0], (r() - 0.5) * 0.5));
-    box([px, Wd.GROUND + h / 2, pz], [0.03, h, 0.012], q, greens[Math.floor(r() * 4)], 3);
-    if (r() < 0.035) box([px, Wd.GROUND + h + 0.02, pz], [0.06, 0.04, 0.06], Q0, flowers[Math.floor(r() * 4)], 3);
-  }
   const grassCount = out.length / 16;
 
   // ---- neighbourhood: rows of 透天厝 facing the lane, beyond the playable area

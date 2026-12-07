@@ -65,27 +65,59 @@ P(59, .10, .28, .62);     // house-number plate
 P(60, .90, .90, .86);     // white road edge line
 P(61, .30, .52, .78);     // laundry: blue cloth
 P(62, .92, .80, .30);     // laundry: yellow cloth
+// plants (flag 5): drawn as voxels, but people walk through them
+P(63, .34, .57, .20, 5);  // grass blade
+P(64, .52, .60, .24, 5);  // dry grass blade
+P(65, .58, .60, .24, 5);  // rice stalk
+P(66, .88, .68, .22, 5);  // ripe rice ear
+P(67, .30, .24, .16);     // paddy mud
+P(69, .86, .16, .14, 5);  // flower red
+P(70, .95, .82, .20, 5);  // flower yellow
+P(71, .95, .95, .92, 5);  // flower white
+P(72, .62, .36, .80, 5);  // flower purple
 export const S2L = x => Math.pow(x, 2.2);
-export const palData = new Float32Array(64 * 4);
+export const palData = new Float32Array(96 * 4);
 PAL.forEach((p, i) => { palData[i * 4] = S2L(p[0]); palData[i * 4 + 1] = S2L(p[1]); palData[i * 4 + 2] = S2L(p[2]); palData[i * 4 + 3] = p[3]; });
 export const ROOFISH = new Set([7, 8, 25, 29, 30, 31, 32, 33, 38, 39, 44, 51]);
 
 // ---------- world
-export const W = 40, H = 9, D = 53, GROUND = 0.6, FLOOR = 0.9, EAVE = 3.9;
+export const W = 62, H = 9, D = 53, GROUND = 0.6, FLOOR = 0.9, EAVE = 3.9;
 // street runs along x; house B (team 1) north of it, house A (team 0) south of it, fronts facing the street
 export const STREET = [23.0, 29.0];
 const HOUSES = [
   { id: 0, ox: 6, oz: 34.0, flip: false, wall: 5, ext: 56, gable: 32, tile: 7, tileEdge: 8, ridge: 38 },
   { id: 1, ox: 6, oz: 18.0, flip: true, wall: 6, ext: 57, gable: 33, tile: 29, tileEdge: 30, ridge: 39 },
 ];
-export let vs = 0.1, NX, NY, NZ, BX, BY, BZ, grid, bricks, hmap;
+// ---- sparse voxel storage: the world is split into 8x8x8 bricks; only bricks that contain something are stored.
+// bidx[brick] = 0 (empty) or pool slot + 1; pool holds 512 bytes per stored brick.
+export let vs = 0.05, NX, NY, NZ, BX, BY, BZ, bidx, pool, poolCount = 0, hmap;
 export let tiles = [], peelOrder = [], windows = [], lamps = [];
 export let houses = [];
-let dirty = null;
-export function takeDirty() { const d = dirty; dirty = null; return d; }
+let building = false;
+const dirtyBricks = new Set();
+export function takeDirty() { if (!dirtyBricks.size) return null; const d = [...dirtyBricks]; dirtyBricks.clear(); return d; }
 
 export const idx = (i, j, k) => i + NX * (j + NY * k);
-export function vget(i, j, k) { if (i < 0 || j < 0 || k < 0 || i >= NX || j >= NY || k >= NZ) return 0; return grid[idx(i, j, k)]; }
+const unIdx = b => { const i = b % NX, r = (b - i) / NX, j = r % NY; return [i, j, (r - j) / NY]; };
+function alloc() {
+  if ((poolCount + 1) * 512 > pool.length) { const np = new Uint8Array(pool.length * 2); np.set(pool); pool = np; }
+  return ++poolCount;
+}
+export function vget(i, j, k) {
+  if (i < 0 || j < 0 || k < 0 || i >= NX || j >= NY || k >= NZ) return 0;
+  const s = bidx[(i >> 3) + BX * ((j >> 3) + BY * (k >> 3))];
+  return s ? pool[(s - 1) * 512 + (i & 7) + 8 * ((j & 7) + 8 * (k & 7))] : 0;
+}
+export function vset(i, j, k, m) {
+  if (i < 0 || j < 0 || k < 0 || i >= NX || j >= NY || k >= NZ) return;
+  const bi = (i >> 3) + BX * ((j >> 3) + BY * (k >> 3));
+  let s = bidx[bi];
+  if (!s) { if (!m) return; s = alloc(); bidx[bi] = s; }
+  pool[(s - 1) * 512 + (i & 7) + 8 * ((j & 7) + 8 * (k & 7))] = m;
+  if (!building) dirtyBricks.add(bi);
+}
+export const getL = b => { const [i, j, k] = unIdx(b); return vget(i, j, k); };
+export const setL = (b, m) => { const [i, j, k] = unIdx(b); vset(i, j, k, m); };
 export function fillBox(x0, y0, z0, x1, y1, z1, m, list) {
   if (x0 > x1) [x0, x1] = [x1, x0];
   if (y0 > y1) [y0, y1] = [y1, y0];
@@ -94,9 +126,9 @@ export function fillBox(x0, y0, z0, x1, y1, z1, m, list) {
   let i1 = Math.max(i0 + 1, Math.round(x1 / vs)), j1 = Math.max(j0 + 1, Math.round(y1 / vs)), k1 = Math.max(k0 + 1, Math.round(z1 / vs));
   i0 = Math.max(0, i0); j0 = Math.max(0, j0); k0 = Math.max(0, k0);
   i1 = Math.min(NX, i1); j1 = Math.min(NY, j1); k1 = Math.min(NZ, k1);
-  for (let k = k0; k < k1; k++) for (let j = j0; j < j1; j++) {
-    let b = idx(i0, j, k);
-    for (let i = i0; i < i1; i++, b++) { grid[b] = m; if (list) list.push(b); }
+  for (let k = k0; k < k1; k++) for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+    vset(i, j, k, m);
+    if (list) list.push(i + NX * (j + NY * k));
   }
 }
 function sphere(cx, cy, cz, r, m, holes) {
@@ -110,9 +142,10 @@ function sphere(cx, cy, cz, r, m, holes) {
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / r;
         if (d > 1) continue;
         if (holes && d > 0.7 && hashJS(i, j, k) < holes) continue;
-        grid[idx(i, j, k)] = m;
+        vset(i, j, k, m);
       }
 }
+export function rand(seed) { let t = seed >>> 0; return () => { t = (t + 0x6D2B79F5) >>> 0; let x = Math.imul(t ^ (t >>> 15), t | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
 export function hashJS(i, j, k) {
   let h = (Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(k, 83492791)) >>> 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
@@ -334,7 +367,7 @@ function buildHouse(o) {
     }
     for (let j = j0; j <= j1 + (ridge ? 1 : 0); j++) {
       const b = idx(i, j, k);
-      grid[b] = ridge ? o.ridge : (edge ? o.tileEdge : o.tile);
+      vset(i, j, k, ridge ? o.ridge : (edge ? o.tileEdge : o.tile));
       if (t) {
         t.cells.push(b);
         t.min[0] = Math.min(t.min[0], i); t.min[1] = Math.min(t.min[1], j); t.min[2] = Math.min(t.min[2], k);
@@ -344,11 +377,11 @@ function buildHouse(o) {
     const batten = (e / 0.6 - Math.floor(e / 0.6)) < Math.max(vs / 0.6, 0.17);
     const rafter = ((lx + 0.4) / 0.9 - Math.floor((lx + 0.4) / 0.9)) < Math.max(vs / 0.9, 0.12);
     if (batten || rafter) {
-      grid[idx(i, j0 - 1, k)] = 31;
-      if (rafter) grid[idx(i, j0 - 2, k)] = 31;
+      vset(i, j0 - 1, k, 31);
+      if (rafter) vset(i, j0 - 2, k, 31);
     }
     if ((lx >= 0 && lx < 0.2) || (lx >= HW - 0.2 && lx < HW)) {
-      if (lz >= 0 && lz < HD) for (let j = Math.round(EAVE / vs); j < j0 - 1; j++) grid[idx(i, j, k)] = o.gable;
+      if (lz >= 0 && lz < HD) for (let j = Math.round(EAVE / vs); j < j0 - 1; j++) vset(i, j, k, o.gable);
     }
   }
   o.tiles = [...tmap.values()];
@@ -418,7 +451,8 @@ export function buildWorld(newVs) {
   vs = newVs;
   NX = Math.round(W / vs); NY = Math.round(H / vs); NZ = Math.round(D / vs);
   BX = Math.ceil(NX / 8); BY = Math.ceil(NY / 8); BZ = Math.ceil(NZ / 8);
-  grid = new Uint8Array(NX * NY * NZ);
+  bidx = new Int32Array(BX * BY * BZ); pool = new Uint8Array(512 * 16384); poolCount = 0;
+  building = true; dirtyBricks.clear();
   tiles = []; peelOrder = []; windows = []; lamps = []; houses = [];
   // ground
   fillBox(0, 0, 0, W, GROUND - 0.1, D, 2);
@@ -432,7 +466,7 @@ export function buildWorld(newVs) {
     for (let x = 1; x < W; x += 4) {
       const i0 = Math.round(x / vs), i1 = Math.round((x + 0.6) / vs);
       const k0 = Math.round(g0 / vs), k1 = Math.round(g1 / vs), j = Math.round(GROUND / vs) - 1;
-      for (let k = k0; k < k1; k++) for (let i = i0; i < i1; i++) grid[idx(i, j, k)] = ((i + k) % 2 === 0) ? 14 : 0;
+      for (let k = k0; k < k1; k++) for (let i = i0; i < i1; i++) vset(i, j, k, ((i + k) % 2 === 0) ? 14 : 0);
     }
   }
   fillBox(0, GROUND - 0.1, STREET[0] + 0.3, W, GROUND, STREET[0] + 0.3 + Math.max(vs, 0.1), 60);
@@ -447,39 +481,69 @@ export function buildWorld(newVs) {
     fillBox(px, GROUND, pz, px + 0.4, 3.2, pz + 0.4, 26);
     sphere(px + 0.2, 4.2, pz + 0.2, 1.6, 19, 0.5); sphere(px - 0.4, 3.6, pz - 0.4, 1.0, 19, 0.5);
   }
-  // acceleration bricks + rain heightmap
-  bricks = new Uint8Array(BX * BY * BZ);
+  // rice paddies east of the houses, split into plots by raised 田埂 (dikes)
+  const PX0 = 41.0, PX1 = W - 0.5;
+  for (const [z0, z1] of [[0.5, STREET[0] - 1.2], [STREET[1] + 1.2, D - 0.5]]) {
+    fillBox(PX0, GROUND - 0.15, z0, PX1, GROUND, z1, 0);
+    fillBox(PX0, GROUND - 0.25, z0, PX1, GROUND - 0.15, z1, 67);
+    for (let x = PX0; x <= PX1 + 0.01; x += (PX1 - PX0) / 2) fillBox(x - 0.18, GROUND - 0.25, z0, x + 0.18, GROUND + 0.05, z1, 2);
+    for (let z = z0; z <= z1 + 0.01; z += (z1 - z0) / 2) fillBox(PX0, GROUND - 0.25, z - 0.18, PX1, GROUND + 0.05, z + 0.18, 2);
+    const rr = rand(4242 + z0 * 10);
+    for (let z = z0 + 0.3; z < z1 - 0.2; z += 0.22) for (let x = PX0 + 0.3; x < PX1 - 0.2; x += 0.2) {
+      // skip the dikes
+      const fx = (x - PX0) / ((PX1 - PX0) / 2), fz = (z - z0) / ((z1 - z0) / 2);
+      if (Math.abs(fx - Math.round(fx)) * (PX1 - PX0) / 2 < 0.3 || Math.abs(fz - Math.round(fz)) * (z1 - z0) / 2 < 0.3) continue;
+      const i = Math.floor(x / vs), k = Math.floor(z / vs);
+      const hgt = Math.round((0.72 + rr() * 0.22) / vs);
+      const j0 = Math.round((GROUND - 0.15) / vs);
+      const lean = rr() < 0.5 ? 1 : -1;
+      for (let j = 0; j < hgt; j++) vset(i, j0 + j, k, 65);
+      // heavy ears bend over at the top
+      for (let j = hgt - 3; j < hgt + 1; j++) vset(i + (j >= hgt - 1 ? lean : 0), j0 + j, k + (j >= hgt ? lean : 0), 66);
+      if (rr() < 0.5) { for (let j = 0; j < hgt - 2; j++) vset(i + 1, j0 + j, k, 65); vset(i + 1, j0 + hgt - 2, k + lean, 66); }
+    }
+  }
+  // grass grows as little voxel blades, with a few wild flowers
+  {
+    const rg = rand(777);
+    const jt = Math.round(GROUND / vs) - 1;
+    for (let k = 0; k < NZ; k++) for (let i = 0; i < NX; i++) {
+      if (vget(i, jt, k) !== 1 || vget(i, jt + 1, k)) continue;
+      const r = rg();
+      if (r > 0.42) continue;
+      const hgt = 1 + Math.floor(rg() * rg() * 6);
+      const mat = rg() < 0.18 ? 64 : 63;
+      for (let j = 1; j <= hgt; j++) vset(i, jt + j, k, mat);
+      if (r < 0.012) vset(i, jt + hgt + 1, k, 69 + Math.floor(rg() * 4));
+    }
+  }
+  // rain heightmap
   hmap = new Float32Array(NX * NZ);
-  rebuildBricks(0, 0, 0, BX - 1, BY - 1, BZ - 1);
   rebuildHmap(0, 0, NX - 1, NZ - 1);
+  building = false;
 }
 
-export function rebuildBricks(a0, b0, c0, a1, b1, c1) {
-  for (let c = c0; c <= c1; c++) for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) {
-    let any = 0;
-    const i0 = a * 8, j0 = b * 8, k0 = c * 8, i1 = Math.min(NX, i0 + 8), j1 = Math.min(NY, j0 + 8), k1 = Math.min(NZ, k0 + 8);
-    outer: for (let k = k0; k < k1; k++) for (let j = j0; j < j1; j++) {
-      let p = idx(i0, j, k);
-      for (let i = i0; i < i1; i++, p++) if (grid[p]) { any = 1; break outer; }
-    }
-    bricks[a + BX * (b + BY * c)] = any;
-  }
-}
+// top of the highest voxel in each column (rain stops there); skips empty bricks quickly
 export function rebuildHmap(i0, k0, i1, k1) {
   for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
     let top = 0;
-    for (let j = NY - 1; j >= 0; j--) if (grid[idx(i, j, k)]) { top = (j + 1) * vs; break; }
+    const bx = i >> 3, bz = k >> 3;
+    for (let by = BY - 1; by >= 0 && !top; by--) {
+      const s = bidx[bx + BX * (by + BY * bz)];
+      if (!s) continue;
+      const base = (s - 1) * 512 + (i & 7) + 64 * (k & 7);
+      for (let jj = 7; jj >= 0; jj--) if (pool[base + 8 * jj]) { top = (by * 8 + jj + 1) * vs; break; }
+    }
     hmap[i + NX * k] = top;
   }
 }
-export function markDirty(i0, j0, k0, i1, j1, k1) {
-  if (!dirty) dirty = [i0, j0, k0, i1, j1, k1];
-  else {
-    dirty[0] = Math.min(dirty[0], i0); dirty[1] = Math.min(dirty[1], j0); dirty[2] = Math.min(dirty[2], k0);
-    dirty[3] = Math.max(dirty[3], i1); dirty[4] = Math.max(dirty[4], j1); dirty[5] = Math.max(dirty[5], k1);
+// heightmap columns covered by a list of bricks
+export function hmapForBricks(list) {
+  for (const bi of list) {
+    const bx = bi % BX, bz = Math.floor(bi / (BX * BY));
+    rebuildHmap(bx * 8, bz * 8, Math.min(NX - 1, bx * 8 + 7), Math.min(NZ - 1, bz * 8 + 7));
   }
 }
-
 
 // house-local (lx along the street, lz from the front wall inward) to world x/z
 export function toWorld(h, lx, lz) { return [h.ox + lx, h.flip ? h.oz - lz : h.oz + lz]; }
@@ -489,7 +553,7 @@ const R = 0.22, STEP = 0.38, HEAD = 1.6;
 function solidCol(x, z, y0, y1) {
   const i = Math.floor(x / vs), k = Math.floor(z / vs);
   const j0 = Math.floor(y0 / vs), j1 = Math.floor(y1 / vs);
-  for (let j = j0; j <= j1; j++) { const m = vget(i, j, k); if (m && (PAL[m][3] % 16) !== 4) return true; }
+  for (let j = j0; j <= j1; j++) { const m = vget(i, j, k); if (m && (PAL[m][3] % 16) !== 4 && (PAL[m][3] % 16) !== 5) return true; }
   return false;
 }
 function blocked(x, z, feet) {
@@ -502,7 +566,7 @@ function blocked(x, z, feet) {
 export function groundAt(x, z, from) {
   // highest walkable top at or below from+STEP
   const i = Math.floor(x / vs), k = Math.floor(z / vs);
-  for (let j = Math.floor((from + STEP) / vs); j >= 0; j--) { const m = vget(i, j, k); if (m && (PAL[m][3] % 16) !== 4) return (j + 1) * vs; }
+  for (let j = Math.floor((from + STEP) / vs); j >= 0; j--) { const m = vget(i, j, k); if (m && (PAL[m][3] % 16) !== 4 && (PAL[m][3] % 16) !== 5) return (j + 1) * vs; }
   return 0;
 }
 // move a character with wall sliding; returns new [x, y, z]
@@ -518,17 +582,7 @@ export function moveChar(x, y, z, dx, dz) {
 }
 
 // ---- edits made during play (all peers apply the same edit)
-function fillTracked(x0, y0, z0, x1, y1, z1, m) {
-  const cells = [];
-  fillBox(x0, y0, z0, x1, y1, z1, m, cells);
-  if (!cells.length) return;
-  let i0 = 1e9, j0 = 1e9, k0 = 1e9, i1 = -1, j1 = -1, k1 = -1;
-  for (const b of cells) {
-    const i = b % NX, j = Math.floor(b / NX) % NY, k = Math.floor(b / (NX * NY));
-    i0 = Math.min(i0, i); j0 = Math.min(j0, j); k0 = Math.min(k0, k); i1 = Math.max(i1, i); j1 = Math.max(j1, j); k1 = Math.max(k1, k);
-  }
-  markDirty(i0, j0, k0, i1, j1, k1);
-}
+function fillTracked(x0, y0, z0, x1, y1, z1, m) { fillBox(x0, y0, z0, x1, y1, z1, m); }
 function wallBoxW(h, w, a0, a1, y0, y1, d0, d1, m) {
   const map = (a, d) => w === 'front' ? [a, d] : w === 'back' ? [a, HD - d] : w === 'left' ? [d, a] : [HW - d, a];
   const p = toWorld(h, ...map(a0, d0)), q = toWorld(h, ...map(a1, d1));

@@ -3,7 +3,7 @@ import { WGSL } from './shader.wgsl.js';
 import * as Wd from './world.js';
 import { v3, perspective, lookAt, mmul, minv } from './mathx.js';
 
-let device, ctx, format, voxTex, brkTex, hmapBuf, instBuf, uBuf, palBuf, bindGroup, depthTex, bgl;
+let device, ctx, format, idxTex, poolBuf, poolCap = 0, hmapBuf, instBuf, uBuf, palBuf, bindGroup, depthTex, bgl;
 let staticBuf = null, staticCount = 0, bindStatic = null;
 let pipeFull, pipeCube, pipeRain, pipeSplash;
 export const MAX_INST = 4096;
@@ -41,7 +41,7 @@ export async function initGPU(canvas) {
     { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
     { binding: 1, visibility: VF, buffer: { type: 'uniform' } },
     { binding: 2, visibility: VF, texture: { sampleType: 'uint', viewDimension: '3d' } },
-    { binding: 3, visibility: VF, texture: { sampleType: 'uint', viewDimension: '3d' } },
+    { binding: 3, visibility: VF, buffer: { type: 'read-only-storage' } },
     { binding: 4, visibility: VF, buffer: { type: 'read-only-storage' } },
     { binding: 5, visibility: VF, buffer: { type: 'read-only-storage' } },
   ] });
@@ -59,14 +59,21 @@ export async function initGPU(canvas) {
 }
 
 export function uploadWorld() {
-  if (voxTex) { voxTex.destroy(); brkTex.destroy(); hmapBuf.destroy(); }
-  const { NX, NY, NZ, BX, BY, BZ } = Wd;
-  voxTex = device.createTexture({ size: [NX, NY, NZ], dimension: '3d', format: 'r8uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  brkTex = device.createTexture({ size: [BX, BY, BZ], dimension: '3d', format: 'r8uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: voxTex }, Wd.grid, { bytesPerRow: NX, rowsPerImage: NY }, [NX, NY, NZ]);
-  device.queue.writeTexture({ texture: brkTex }, Wd.bricks, { bytesPerRow: BX, rowsPerImage: BY }, [BX, BY, BZ]);
+  if (idxTex) { idxTex.destroy(); poolBuf.destroy(); hmapBuf.destroy(); }
+  const { BX, BY, BZ } = Wd;
+  idxTex = device.createTexture({ size: [BX, BY, BZ], dimension: '3d', format: 'r32uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: idxTex }, new Uint32Array(Wd.bidx.buffer), { bytesPerRow: BX * 4, rowsPerImage: BY }, [BX, BY, BZ]);
+  makePool(Wd.poolCount + 2048);
+  device.queue.writeBuffer(poolBuf, 0, Wd.pool, 0, Wd.poolCount * 512);
   hmapBuf = device.createBuffer({ size: Wd.hmap.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(hmapBuf, 0, Wd.hmap);
+  rebind();
+}
+function makePool(bricks) {
+  poolCap = bricks;
+  poolBuf = device.createBuffer({ size: poolCap * 512, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+}
+function rebind() {
   bindGroup = makeBind(instBuf);
   if (staticBuf) bindStatic = makeBind(staticBuf);
 }
@@ -74,8 +81,8 @@ function makeBind(boxes) {
   return device.createBindGroup({ layout: bgl, entries: [
     { binding: 0, resource: { buffer: uBuf } },
     { binding: 1, resource: { buffer: palBuf } },
-    { binding: 2, resource: voxTex.createView() },
-    { binding: 3, resource: brkTex.createView() },
+    { binding: 2, resource: idxTex.createView() },
+    { binding: 3, resource: { buffer: poolBuf } },
     { binding: 4, resource: { buffer: hmapBuf } },
     { binding: 5, resource: { buffer: boxes } },
   ] });
@@ -86,22 +93,33 @@ export function setStaticBoxes(data, count) {
   staticBuf = device.createBuffer({ size: Math.max(64, data.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(staticBuf, 0, data);
   staticCount = count;
-  if (voxTex) bindStatic = makeBind(staticBuf);
+  if (idxTex) bindStatic = makeBind(staticBuf);
 }
 
+// upload the bricks that changed this frame (and their heightmap columns)
 export function flushEdits() {
-  const d = Wd.takeDirty();
-  if (!d) return;
-  const { NX, NY, NZ, BX, BY } = Wd;
-  let [i0, j0, k0, i1, j1, k1] = d;
-  i0 = Math.max(0, i0); j0 = Math.max(0, j0); k0 = Math.max(0, k0);
-  i1 = Math.min(NX - 1, i1); j1 = Math.min(NY - 1, j1); k1 = Math.min(NZ - 1, k1);
-  device.queue.writeTexture({ texture: voxTex, origin: [i0, j0, k0] }, Wd.grid, { offset: Wd.idx(i0, j0, k0), bytesPerRow: NX, rowsPerImage: NY }, [i1 - i0 + 1, j1 - j0 + 1, k1 - k0 + 1]);
-  const a0 = i0 >> 3, b0 = j0 >> 3, c0 = k0 >> 3, a1 = i1 >> 3, b1 = j1 >> 3, c1 = k1 >> 3;
-  Wd.rebuildBricks(a0, b0, c0, a1, b1, c1);
-  device.queue.writeTexture({ texture: brkTex, origin: [a0, b0, c0] }, Wd.bricks, { offset: a0 + BX * (b0 + BY * c0), bytesPerRow: BX, rowsPerImage: BY }, [a1 - a0 + 1, b1 - b0 + 1, c1 - c0 + 1]);
-  Wd.rebuildHmap(i0, k0, i1, k1);
-  for (let k = k0; k <= k1; k++) device.queue.writeBuffer(hmapBuf, (i0 + NX * k) * 4, Wd.hmap, i0 + NX * k, i1 - i0 + 1);
+  const list = Wd.takeDirty();
+  if (!list) return;
+  if (Wd.poolCount > poolCap) {
+    // pool grew past the GPU buffer: make a bigger one and upload everything
+    poolBuf.destroy(); makePool(Wd.poolCount + 2048);
+    device.queue.writeBuffer(poolBuf, 0, Wd.pool, 0, Wd.poolCount * 512);
+    rebind();
+  }
+  const { BX, BY } = Wd;
+  const idx32 = new Uint32Array(Wd.bidx.buffer);
+  for (const bi of list) {
+    const slot = Wd.bidx[bi];
+    if (slot) device.queue.writeBuffer(poolBuf, (slot - 1) * 512, Wd.pool, (slot - 1) * 512, 512);
+    const a = bi % BX, b = Math.floor(bi / BX) % BY, c = Math.floor(bi / (BX * BY));
+    device.queue.writeTexture({ texture: idxTex, origin: [a, b, c] }, idx32, { offset: bi * 4, bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, 1]);
+  }
+  Wd.hmapForBricks(list);
+  const { NX } = Wd;
+  for (const bi of list) {
+    const a = bi % BX, c = Math.floor(bi / (BX * BY));
+    for (let k = c * 8; k < Math.min(Wd.NZ, c * 8 + 8); k++) device.queue.writeBuffer(hmapBuf, (a * 8 + NX * k) * 4, Wd.hmap, a * 8 + NX * k, Math.min(8, NX - a * 8));
+  }
 }
 
 export function resize(canvas, scale) {
@@ -176,6 +194,7 @@ export function draw(env) {
 }
 
 export const PHASES = [
+  { name: '颱風前火燒雲', sunDir: v3.norm([-0.45, 0.32, -0.83]), sun: [6.2, 3.7, 1.6], shadow: 1, sky: [0.24, 0.22, 0.34], fog: [0.92, 0.58, 0.4], fogD: 0.0032, rain: 0, wind: 4, power: 1, exp: 0.95, wet: 0 },
   { name: '晴天', sunDir: v3.norm([-0.45, 0.8, 0.5]), sun: [2.6, 2.35, 2.0], shadow: 1, sky: [0.42, 0.52, 0.72], fog: [0.62, 0.74, 0.9], fogD: 0.004, rain: 0, wind: 2, power: 1, exp: 1.0, wet: 0 },
   { name: '暴風雨', sunDir: v3.norm([-0.2, 0.9, 0.4]), sun: [0.35, 0.37, 0.4], shadow: 0, sky: [0.38, 0.42, 0.48], fog: [0.30, 0.33, 0.37], fogD: 0.007, rain: 1, wind: 16, power: 1, exp: 1.2, wet: 1 },
   { name: '停電夜', sunDir: v3.norm([-0.2, 0.9, 0.4]), sun: [0, 0, 0], shadow: 0, sky: [0.07, 0.08, 0.115], fog: [0.04, 0.045, 0.065], fogD: 0.012, rain: 1, wind: 18, power: 0, exp: 1.9, wet: 1 },

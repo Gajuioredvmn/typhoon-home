@@ -24,9 +24,9 @@ struct U {
 struct Inst { pos: vec4f, size: vec4f, rot: vec4f, col: vec4f };
 
 @group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var<uniform> pal: array<vec4f, 64>;
-@group(0) @binding(2) var vox: texture_3d<u32>;
-@group(0) @binding(3) var brk: texture_3d<u32>;
+@group(0) @binding(1) var<uniform> pal: array<vec4f, 96>;
+@group(0) @binding(2) var bidxT: texture_3d<u32>;
+@group(0) @binding(3) var<storage, read> pool: array<u32>;
 @group(0) @binding(4) var<storage, read> hmap: array<f32>;
 @group(0) @binding(5) var<storage, read> insts: array<Inst>;
 
@@ -106,10 +106,17 @@ fn pattern(pat: f32, pw: vec3f, n: vec3f, c: vec3i) -> vec3f {
   return vec3f(0.86 + 0.26 * hash3(c));
 }
 
+// sparse bricks: bidxT holds pool slot + 1 per 8x8x8 brick, pool packs 4 voxels per u32
+fn voxIn(slot: u32, l: vec3i) -> u32 {
+  let o = (slot - 1u) * 512u + u32(l.x + 8 * (l.y + 8 * l.z));
+  return (pool[o >> 2u] >> ((o & 3u) * 8u)) & 255u;
+}
 fn vget(c: vec3i) -> u32 {
   let N = vec3i(u.dims.xyz);
   if (any(c < vec3i(0)) || any(c >= N)) { return 0u; }
-  return textureLoad(vox, c, 0).r;
+  let slot = textureLoad(bidxT, c >> vec3u(3u), 0).r;
+  if (slot == 0u) { return 0u; }
+  return voxIn(slot, c & vec3i(7));
 }
 
 fn axisN(a: i32, s: vec3i) -> vec3f {
@@ -157,7 +164,8 @@ fn trace(ro: vec3f, rdIn: vec3f, tmaxIn: f32, cut: bool) -> Hit {
   let td = abs(inv);
   for (var i = 0; i < 220; i++) {
     let tn = min(min(tmc.x, tmc.y), tmc.z);
-    if (textureLoad(brk, cc, 0).r != 0u) {
+    let slot = textureLoad(bidxT, cc, 0).r;
+    if (slot != 0u) {
       let tB = min(tn, tEnd);
       let pf = ro + rd * (t + 1e-3);
       let lo = cc * 8;
@@ -167,7 +175,7 @@ fn trace(ro: vec3f, rdIn: vec3f, tmaxIn: f32, cut: bool) -> Hit {
       var ft = t;
       var fa = axis;
       for (var j = 0; j < 26; j++) {
-        let m = textureLoad(vox, c, 0).r;
+        let m = voxIn(slot, c - lo);
         if (m != 0u) {
           let f = flagOf(m);
           if (!(cut && (f == 4.0 || wallCut(c)))) {
@@ -302,7 +310,7 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
   let rov = roW / vs;
   let cut = u.skyCol.w > 0.5;
   let h = trace(rov, rdW, 5000.0, cut);
-  var col = mix(u.fogCol.rgb, u.skyCol.rgb * 1.5 + u.fogCol.rgb * 0.3, clamp(rdW.y * 2.0, 0.0, 1.0));
+  var col = mix(u.fogCol.rgb, u.skyCol.rgb * 1.5 + u.fogCol.rgb * 0.3, clamp(rdW.y * 2.0, 0.0, 1.0)) + u.sunCol.rgb * 0.25 * pow(max(dot(rdW, u.sunDir.xyz), 0.0), 12.0);
   var tW = 1e4;
   var pw = roW + rdW * 300.0;
   var usePlane = !h.hit;
@@ -323,6 +331,7 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
     if (!lane && ((gp.z > 18.0 && gp.z < 22.6) || (gp.z > 29.4 && gp.z < 34.0))) { gm = 4u; }
     let up = vec3f(0.0, 1.0, 0.0);
     var alb = pal[gm].rgb * pattern(patOf(gm), gp, up, vec3i(floor(gp / vs)));
+    if (gm == 1u) { alb *= vec3f(0.5, 0.58, 0.46); }
     alb *= mix(1.0, 0.78, u.water.z);
     col = alb * lightAt(gp, gp / vs + up, up, 1.0, false);
     tW = tg; pw = gp;
@@ -396,7 +405,10 @@ struct FO { @location(0) col: vec4f, @builtin(frag_depth) depth: f32 };
       tW = tw; pw = wp;
     }
   }
-  col = mix(col, u.fogCol.rgb, 1.0 - exp(-tW * u.fogCol.w));
+  // haze lit by the sun: brighter and warmer when looking toward it
+  let sunGlow = pow(max(dot(rdW, u.sunDir.xyz), 0.0), 6.0) * u.sunDir.w;
+  let fogC = u.fogCol.rgb + u.sunCol.rgb * 0.16 * sunGlow;
+  col = mix(col, fogC, 1.0 - exp(-tW * u.fogCol.w));
   var o: FO;
   o.col = vec4f(finish(col), 1.0);
   let clip = u.vp * vec4f(pw, 1.0);

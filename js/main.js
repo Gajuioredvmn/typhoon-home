@@ -229,6 +229,8 @@ const ZMIN = 3, ZMAX = 30;
 const setZoom = d => { cam.dist = Math.min(ZMAX, Math.max(ZMIN, d)); };
 $('zin').onclick = () => setZoom(cam.dist * 0.75);
 $('zout').onclick = () => setZoom(cam.dist / 0.75);
+// temporary: cycle the look until the typhoon timeline drives it
+$('wx').onclick = () => { phase = (phase + 1) % R.PHASES.length; toast('天氣：' + R.PHASES[phase].name); };
 const pts = new Map(); let pinch0 = null;
 canvas.addEventListener('pointerdown', e => { pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const p = [...pts.values()]; pinch0 = { d: Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]), dist: cam.dist }; } });
 canvas.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); if (pinch0 && pts.size === 2) { const p = [...pts.values()]; setZoom(pinch0.dist * pinch0.d / Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1])); } });
@@ -434,7 +436,7 @@ function updateTags() {
 }
 
 // ---------- main loop
-let resScale = 0.6, lastT = performance.now(), frames = 0, fpsT = 0, sendT = 0, phase = 1, lightning = 0, nextLightning = 4;
+let resScale = 0.6, lastT = performance.now(), frames = 0, fpsT = 0, sendT = 0, phase = 0, lightning = 0, nextLightning = 4;
 function frame(now) {
   const dt = Math.min(0.12, (now - lastT) / 1000); lastT = now;
   frames++; fpsT += dt;
@@ -500,12 +502,12 @@ const STILL = new URLSearchParams(location.search).has('still');
 const NORENDER = new URLSearchParams(location.search).has('norender');
 
 // debug hooks for automated tests
-window.dbg = { Sim, Wd, act: k => sendAct(k), toastText: () => $('toast').textContent, players, get roster() { return roster; }, get me() { return me; }, input, cam, frame: () => frame(performance.now()), canvas };
+window.dbg = { setPhase: n => { phase = n; }, Sim, Wd, act: k => sendAct(k), toastText: () => $('toast').textContent, players, get roster() { return roster; }, get me() { return me; }, input, cam, frame: () => frame(performance.now()), canvas };
 
 (async () => {
   try {
     await R.initGPU(canvas);
-    Wd.buildWorld(0.1);
+    Wd.buildWorld(0.05);
     R.uploadWorld();
     const env = buildEnv();
     R.setStaticBoxes(env.data, env.count);
