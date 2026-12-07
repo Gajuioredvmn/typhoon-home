@@ -42,12 +42,27 @@ export function familyPose(h, f, t) {
   return { x, z, yaw };
 }
 
-export const S = { items: new Map(), nextId: 1, st: [], houses: [], time: 0 };
+export const S = { items: new Map(), nextId: 1, st: [], houses: [], time: 0, clock: 0, tickets: [[], []], over: null, nextEv: 30, evN: 0 };
+
+// ---------- typhoon timeline (seconds). One game hour = one real minute, starting at 18:00.
+export const TIMELINE = [
+  { key: 'prep', name: '外圍環流：快準備', until: 150, look: 0 },
+  { key: 'storm1', name: '暴風圈', until: 390, look: 2 },
+  { key: 'eye', name: '颱風眼：趁現在出門', until: 420, look: 1 },
+  { key: 'storm2', name: '後半暴風圈：風向反轉', until: 660, look: 2 },
+  { key: 'sw', name: '西南氣流：水越淹越高', until: 1e9, look: 2 },
+];
+export function phaseAt(t) { return TIMELINE.find(p => t < p.until); }
+export function clockText(t) { const m = 18 * 60 + Math.floor(t); return String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
+const TICKET_TXT = { win: '窗戶快破了', door: '水淹到門口', power: '停電了', hunger: '肚子餓了', hurt: '受傷了', scared: '被雷嚇哭了' };
+const TICKET_FIX = { win: '鋸木板釘窗', door: '堆沙包', power: '加油啟動發電機', hunger: '泡麵端過去', hurt: '拿急救箱包紮', scared: '空手過去安撫' };
+const TICKET_HP = { win: 10, door: 15, power: 8, hunger: 8, hurt: 10, scared: 5 };
 
 export function initSim() {
   S.items.clear(); S.nextId = 1; S.st = []; S.houses = [];
+  S.clock = 0; S.tickets = [[], []]; S.over = null; S.nextEv = 25; S.evN = 0; S.rng = Wd.rand(9157);
   for (const h of Wd.houses) {
-    S.houses.push({ bags: 0, genFuel: 0, genOn: false, fed: {}, bandaged: {} });
+    S.houses.push({ bags: 0, genFuel: 0, genOn: false, power: true, hp: 100, fed: {}, bandaged: {}, comforted: {}, out: false });
     for (const d of ST_DEF) {
       const [x, z] = Wd.toWorld(h, d.lx, d.lz);
       S.st.push({ ...d, h: h.id, x, z, stockLeft: d.stock || 0 });
@@ -117,7 +132,11 @@ export function useTarget(p) {
       if (s.kind === 'sand') c.push({ ...s, act: 'fill', need: 1.5, label: '裝沙包' });
       if (s.kind === 'gen' && S.houses[team].genFuel > 0 && !S.houses[team].genOn) c.push({ ...s, act: 'start', need: 1.0, label: '拉繩啟動發電機' });
     }
-    return pick(c) || null;
+    const best = pick(c);
+    if (best) return best;
+    const f = familyNear(p, team);
+    if (f) { const q = familyPose(Wd.houses[team], f, S.time); return { x: q.x, z: q.z, fam: f.key, famName: f.name, act: 'comfort', need: 1.2, label: '安撫' + f.name }; }
+    return null;
   }
   if (it.type === 'kettle') { const s = sts.find(s => s.kind === 'sink'); if (s && it.water < 3) return { ...s, act: 'water', need: 1.0, label: '裝水' }; }
   if (it.type === 'cup') {
@@ -143,7 +162,7 @@ export function grabTarget(p) {
     const bench = sts.find(s => s.kind === 'bench'), stove = sts.find(s => s.kind === 'stove');
     if (it.type === 'plank' && bench && !itemOn(team, 'bench')) return { kind: 'place', st: bench, label: '放上工作台' };
     if (it.type === 'kettle' && stove && !itemOn(team, 'stove')) return { kind: 'place', st: stove, label: '放上瓦斯爐' };
-    return { kind: 'drop', label: '放下' + ITEM[it.type].name };
+    return { kind: 'drop', label: (surfaceInFront(p).raised ? '放到檯面上：' : '放下') + ITEM[it.type].name };
   }
   let best = null, bs = 1e9;
   for (const it of S.items.values()) {
@@ -169,9 +188,30 @@ export function doGrab(p, tell) {
   if (g.kind === 'take') { g.st.stockLeft--; const it = newItem(g.st.gives, p.x, p.y, p.z, null); it.holder = p.id; p.hold = it.id; return; }
   const it = S.items.get(p.hold);
   if (g.kind === 'place') { it.holder = null; it.on = stKey(team(p), g.st.k); it.x = g.st.x; it.y = g.st.y; it.z = g.st.z; it.yaw = 0; p.hold = null; return; }
+  const sp = surfaceInFront(p);
+  it.holder = null; it.x = sp.x; it.z = sp.z; it.y = sp.y; it.yaw = p.yaw; p.hold = null;
+}
+// where a dropped item ends up: on top of a table/counter/bed/cabinet in front of you, otherwise on the floor
+function solidAt(x, y, z) {
+  const m = Wd.vget(Math.floor(x / Wd.vs), Math.floor(y / Wd.vs), Math.floor(z / Wd.vs));
+  const fl = m ? Wd.PAL[m][3] % 16 : 0;
+  return m && fl !== 4 && fl !== 5;
+}
+function topBelow(x, z, maxY) {
+  for (let y = maxY; y > 0; y -= Wd.vs) if (solidAt(x, y, z)) return Math.floor(y / Wd.vs + 1) * Wd.vs;
+  return 0;
+}
+export function surfaceInFront(p) {
   const f = fwd(p);
-  const x = p.x + f[0] * 0.55, z = p.z + f[1] * 0.55;
-  it.holder = null; it.x = x; it.z = z; it.y = Wd.groundAt(x, z, p.y + 0.3); it.yaw = p.yaw; p.hold = null;
+  for (const d of [0.55, 0.4, 0.25]) {
+    const x = p.x + f[0] * d, z = p.z + f[1] * d;
+    const top = topBelow(x, z, p.y + 1.3);
+    // a wall or something too tall right in front: try closer
+    if (solidAt(x, p.y + 1.35, z)) continue;
+    if (top > p.y + 0.15 && top <= p.y + 1.3) return { x, y: top, z, raised: true };
+    return { x, y: Math.max(top, Wd.groundAt(x, z, p.y + 0.3)), z, raised: false };
+  }
+  return { x: p.x, y: p.y, z: p.z, raised: false };
 }
 const team = p => p.team;
 export function doThrow(p, tell) {
@@ -214,11 +254,13 @@ function finishUse(p, u, tell, ev) {
     case 'refuel': H.genFuel = 100; consume(); tell('加滿油了'); break;
     case 'feed': H.fed[u.fam] = S.time; consume(); tell(u.famName + '吃飽了'); break;
     case 'bandage': H.bandaged[u.fam] = S.time; tell(u.famName + '包紮好了'); break;
+    case 'comfort': H.comforted[u.fam] = S.time; tell(u.famName + '不怕了'); break;
   }
 }
 // apply a broadcast world edit (on every phone)
 export function applyEvent(e) {
-  if (e.e === 'board') Wd.boardWindow(e.wi);
+  if (e.e === 'break') { const w = Wd.windows[e.wi]; if (w && !w.broken) { w.broken = true; for (const b of w.cells) Wd.setL(b, 0); } }
+  else if (e.e === 'board') Wd.boardWindow(e.wi);
   else if (e.e === 'bag') Wd.placeSandbag(e.h, e.n);
 }
 
@@ -249,6 +291,78 @@ export function hostTick(dt, players) {
   }
 }
 
+// ---------- 狀況單: the same schedule for both teams; ev(e) broadcasts world edits
+const perHouse = 13;   // windows per house, same order in both houses
+export function eventTick(dt, ev, notify) {
+  if (S.over) return;
+  S.clock += dt;
+  const ph = phaseAt(S.clock);
+  // power follows the generator once the grid is down
+  for (const H of S.houses) if (H.gridDown) H.power = H.genOn;
+  // spawn
+  if (ph.key !== 'eye' && S.clock >= S.nextEv) {
+    const r = S.rng;
+    const k = S.clock;
+    let type;
+    if (ph.key === 'prep') type = r() < 0.5 ? 'hunger' : 'scared';
+    else {
+      const w = [['win', 5], ['door', ph.key === 'storm1' ? 1.5 : 3], ['power', 1], ['hunger', 2], ['scared', 1.5]];
+      let sum = w.reduce((a, b) => a + b[1], 0), x = r() * sum;
+      type = w.find(a => (x -= a[1]) < 0)[0];
+    }
+    const sides = ph.key === 'storm2' ? ['front', 'right'] : ['back', 'left'];
+    const local = Wd.windows.slice(0, perHouse).map((w, i) => i).filter(i => sides.includes(Wd.windows[i].wall));
+    const wi = local[Math.floor(r() * local.length)];
+    const fam = FAMILY[Math.floor(r() * FAMILY.length)];
+    const need = ph.key === 'storm1' ? 3 : ph.key === 'storm2' ? 6 : 7;   // during 西南氣流 the water beats any sandbag wall
+    for (let t = 0; t < 2; t++) {
+      const H = S.houses[t]; if (H.out) continue;
+      const list = S.tickets[t];
+      let tk = null;
+      if (type === 'win') { const gi = wi + t * perHouse; const W = Wd.windows[gi]; if (!W.boarded && !W.broken && !list.some(x => x.type === 'win' && x.wi === gi)) tk = { type, wi: gi, label: W.room + TICKET_TXT.win, dur: 45 }; }
+      else if (type === 'door') { if (H.bags < need && !list.some(x => x.type === 'door')) tk = { type, need, label: TICKET_TXT.door + `（要 ${need} 包）`, dur: 55 }; }
+      else if (type === 'power') { if (!H.gridDown) { H.gridDown = true; H.power = H.genOn; } if (!H.genOn && !list.some(x => x.type === 'power')) tk = { type, label: TICKET_TXT.power, dur: 50 }; }
+      else if (type === 'hunger') { if (!list.some(x => x.type === 'hunger' && x.fam === fam.key)) tk = { type, fam: fam.key, label: fam.name + TICKET_TXT.hunger, dur: 70 }; }
+      else if (type === 'scared') { const kid = FAMILY.find(f => f.key === 'k'); if (!list.some(x => x.type === 'scared')) tk = { type, fam: kid.key, label: kid.name + TICKET_TXT.scared, dur: 30 }; }
+      if (tk) { tk.id = ++S.evN; tk.t0 = k; tk.fix = TICKET_FIX[type]; list.push(tk); }
+    }
+    // events come faster as the storm goes on
+    const gap = ph.key === 'prep' ? 45 : ph.key === 'storm1' ? 22 - Math.min(8, (k - 150) / 30) : ph.key === 'storm2' ? 13 : Math.max(5, 10 - (k - 660) / 60);
+    S.nextEv = k + gap;
+  }
+  if (ph.key === 'eye') S.nextEv = Math.max(S.nextEv, 425);
+  // a generator that runs dry during an outage puts the lights out again
+  for (let t = 0; t < 2; t++) { const H = S.houses[t]; if (H.gridDown && !H.genOn && !H.out && !S.tickets[t].some(x => x.type === 'power')) S.tickets[t].push({ id: ++S.evN, type: 'power', label: TICKET_TXT.power, fix: TICKET_FIX.power, dur: 50, t0: S.clock }); }
+  // resolve / fail
+  for (let t = 0; t < 2; t++) {
+    const H = S.houses[t];
+    S.tickets[t] = S.tickets[t].filter(tk => {
+      let done = false;
+      if (tk.type === 'win') done = Wd.windows[tk.wi].boarded;
+      else if (tk.type === 'door') done = H.bags >= tk.need;
+      else if (tk.type === 'power') done = H.genOn;
+      else if (tk.type === 'hunger') done = (H.fed[tk.fam] || -1) > tk.t0;
+      else if (tk.type === 'hurt') done = (H.bandaged[tk.fam] || -1) > tk.t0;
+      else if (tk.type === 'scared') done = (H.comforted[tk.fam] || -1) > tk.t0;
+      if (done) { notify(t, '✔ ' + tk.label + '：解決了'); return false; }
+      if (S.clock - tk.t0 < tk.dur) return true;
+      H.hp -= TICKET_HP[tk.type];
+      notify(t, '✘ ' + tk.label + `（耐久 -${TICKET_HP[tk.type]}）`);
+      if (tk.type === 'win') {
+        ev({ e: 'break', wi: tk.wi });
+        if (S.rng() < 0.6) { const f = FAMILY[Math.floor(S.rng() * FAMILY.length)]; S.tickets[t].push({ id: ++S.evN, type: 'hurt', fam: f.key, label: f.name + '被碎玻璃' + TICKET_TXT.hurt, fix: TICKET_FIX.hurt, dur: 50, t0: S.clock }); }
+      }
+      if (tk.type === 'door') H.flooded = true;
+      return false;
+    });
+    // late in the 西南氣流 the water just keeps coming in
+    if (S.clock > 900 && !H.out) H.hp -= dt * 0.4;
+    if (H.hp <= 0 && !H.out) { H.hp = 0; H.out = true; H.outAt = S.clock; }
+  }
+  const alive = S.houses.map((H, i) => H.out ? -1 : i).filter(i => i >= 0);
+  if (alive.length < 2) S.over = { winner: alive.length ? alive[0] : -1, at: S.clock };
+}
+
 // ---------- compact snapshot for the network
 export function packState() {
   return {
@@ -256,6 +370,10 @@ export function packState() {
     hs: S.houses.map(H => [H.bags, Math.round(H.genFuel), H.genOn ? 1 : 0]),
     stk: S.st.map(s => s.stockLeft),
     t: +S.time.toFixed(2),
+    ck: +S.clock.toFixed(2),
+    hp: S.houses.map(H => [Math.round(H.hp), H.power ? 1 : 0, H.out ? 1 : 0, H.outAt || 0]),
+    tk: S.tickets.map(l => l.map(x => [x.id, x.label, x.fix, x.dur, +(S.clock - x.t0).toFixed(1)])),
+    ov: S.over,
   };
 }
 export function unpackState(m) {
@@ -264,4 +382,9 @@ export function unpackState(m) {
   m.hs.forEach((h, i) => { const H = S.houses[i]; H.bags = h[0]; H.genFuel = h[1]; H.genOn = !!h[2]; });
   m.stk.forEach((v, i) => { if (S.st[i]) S.st[i].stockLeft = v; });
   S.time = m.t;
+  S.clock = m.ck;
+  m.hp.forEach((h, i) => { const H = S.houses[i]; H.hp = h[0]; H.power = !!h[1]; H.out = !!h[2]; H.outAt = h[3]; });
+  S.tickets = m.tk.map(l => l.map(a => ({ id: a[0], label: a[1], fix: a[2], dur: a[3], age: a[4] })));
+  S.over = m.ov;
 }
+export function ticketView(team) { return S.tickets[team].map(x => ({ id: x.id, label: x.label, fix: x.fix, left: Math.max(0, x.dur - (x.age != null ? x.age : S.clock - x.t0)), dur: x.dur })); }

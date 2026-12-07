@@ -22,9 +22,19 @@
   .pl{background:#1d262f;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:15px}
   #err{color:#ff9b8b;font-size:13px;min-height:18px;margin-top:8px}
   #game{display:none}
-  #hud{position:fixed;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));z-index:5;display:flex;gap:6px;align-items:center;pointer-events:none}
-  #teamTag{padding:5px 10px;border-radius:8px;font-size:13px;font-weight:700}
-  #fps{background:rgba(0,0,0,.5);padding:5px 8px;border-radius:8px;font-size:12px}
+  #hud{position:fixed;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));z-index:5;display:flex;flex-direction:column;gap:4px;pointer-events:none;width:190px}
+  #clock{background:rgba(0,0,0,.5);padding:3px 8px;border-radius:8px;font-size:12px;font-weight:700}
+  .hp{display:flex;align-items:center;gap:5px;font-size:11px;background:rgba(0,0,0,.45);padding:2px 7px;border-radius:8px}
+  .hp span{width:40px}.hp i{flex:1;height:7px;background:rgba(255,255,255,.18);border-radius:4px;overflow:hidden}.hp b{display:block;height:100%}.hp em{font-style:normal;width:22px;text-align:right}
+  #tickets{position:fixed;left:calc(max(8px,env(safe-area-inset-left)) + 200px);right:calc(max(8px,env(safe-area-inset-right)) + 100px);top:max(8px,env(safe-area-inset-top));z-index:5;display:flex;justify-content:center;gap:6px;pointer-events:none;overflow:hidden}
+  .tk{flex:0 1 112px;min-width:0;background:rgba(250,246,236,.95);color:#2a2018;border-radius:9px;padding:5px 8px 6px;box-shadow:0 2px 6px rgba(0,0,0,.35);font-size:12px}
+  .tk b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tk small{display:block;font-size:10px;opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:1px 0 4px}
+  .tk i{display:block;height:5px;background:#d9cfbd;border-radius:3px;overflow:hidden}.tk u{display:block;height:100%;background:#4caf50;text-decoration:none}
+  .tk.hot{background:#ffe1d6}.tk.hot u{background:#e5533d}
+  #over{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,12,15,.6);z-index:25}
+  #over .card{text-align:center}
+  #teamTag{padding:3px 8px;border-radius:8px;font-size:12px;font-weight:700}
+  #fps{background:rgba(0,0,0,.5);padding:3px 6px;border-radius:8px;font-size:11px}
   #zoom{position:fixed;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));z-index:5;display:flex;gap:6px}
   #zoom button{width:44px;height:44px;margin:0;padding:0;font-size:22px;background:rgba(20,26,32,.7)}
   #joyZone{position:fixed;left:0;bottom:0;width:50vw;height:70vh;z-index:4;touch-action:none}
@@ -41,7 +51,7 @@
   #hints{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 200px);z-index:5;background:rgba(0,0,0,.5);border-radius:10px;padding:6px 10px;font-size:12px;line-height:1.6;max-width:220px;pointer-events:none}
   #hints b{color:#ffc46b;font-weight:700}
   #holding{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:5;background:rgba(0,0,0,.55);border-radius:12px;padding:4px 12px;font-size:13px;pointer-events:none}
-  #stam{position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:6px;font-size:11px;background:rgba(0,0,0,.45);padding:4px 8px;border-radius:10px;pointer-events:none}
+  #stam{position:fixed;left:50%;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 30px);transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:6px;font-size:11px;background:rgba(0,0,0,.45);padding:4px 8px;border-radius:10px;pointer-events:none}
   #stam i{display:block;width:90px;height:7px;background:rgba(255,255,255,.2);border-radius:4px;overflow:hidden}
   #stam b{display:block;height:100%;width:100%;background:#5fd17a}
   #holding:empty,#hints span:empty{display:none}
@@ -71,8 +81,10 @@
 </div>
 
 <div id="game">
-  <div id="hud"><span id="teamTag"></span><span id="fps"></span></div>
-  <div id="zoom"><button id="wx" aria-label="切換天氣" style="font-size:13px;width:auto;padding:0 10px">天氣</button><button id="zout" aria-label="拉遠">－</button><button id="zin" aria-label="拉近">＋</button></div>
+  <div id="hud"><div><span id="teamTag"></span> <span id="fps"></span></div><div id="clock"></div><div id="hps"></div></div>
+  <div id="tickets"></div>
+  <div id="over"></div>
+  <div id="zoom"><button id="zout" aria-label="看整間房">－</button><button id="zin" aria-label="拉近">＋</button></div>
   <div id="joyZone"></div>
   <div id="joyHint">移動</div>
   <div id="joyBase"><div id="joyKnob"></div></div>

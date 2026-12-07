@@ -131,9 +131,19 @@ struct Hit { hit: bool, t: f32, c: vec3i, n: vec3f, m: u32, tint: vec3f };
 fn wallCut(c: vec3i) -> bool {
   if (u.camPos.w < 0.5) { return false; }
   let p = (vec3f(c) + vec3f(0.5)) * u.dims.w;
-  if (p.y < 1.9 || p.y > 3.95) { return false; }
   if (p.x < 5.6 || p.x > 34.4) { return false; }
-  if (!((p.z > 33.6 && p.z < 49.4) || (p.z > 2.6 && p.z < 18.4))) { return false; }
+  let inA = p.z > 33.6 && p.z < 49.4;
+  let inB = p.z > 2.6 && p.z < 18.4;
+  if (!(inA || inB)) { return false; }
+  if (u.camPos.w > 1.5) {
+    // whole-house view: everything inside the house above chest height goes, except the far (north) wall and the two side walls
+    if (p.y < 2.35 || p.y > 3.95) { return false; }
+    let north = select(2.8, 33.8, inA);
+    if (p.z < north + 0.3) { return false; }
+    if (p.x < 6.25 || p.x > 33.75) { return false; }
+    return true;
+  }
+  if (p.y < 1.9 || p.y > 3.95) { return false; }
   return p.z > u.rainC.y;
 }
 

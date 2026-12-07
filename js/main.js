@@ -164,7 +164,7 @@ function startGame(r) {
   Sim.initSim();
   me = players.get(myId);
   const mine = roster.find(x => x.id === myId);
-  $('teamTag').textContent = `你是 ${TEAM_NAME[mine.team]}・${mine.team === 0 ? '南邊（紅瓦）' : '北邊（灰瓦）'}的房子`;
+  $('teamTag').textContent = `${TEAM_NAME[mine.team]}・${mine.team === 0 ? '南邊紅瓦屋' : '北邊灰瓦屋'}`;
   $('teamTag').style.background = SLOT_CSS[mine.slot];
   cam.tx = me.x; cam.tz = me.z; cam.ty = me.y + 0.8;
   buildTags();
@@ -224,13 +224,37 @@ let toastT = 0;
 function toast(t) { $('toast').textContent = t; $('toast').style.opacity = 1; toastT = 2; }
 
 // ---------- camera (follows you; pinch or buttons to zoom)
-const cam = { tx: 16, ty: 1, tz: 20, dist: 9, pitch: 0.9 };
+const cam = { tx: 16, ty: 1, tz: 20, dist: 9, pitch: 0.9, mode: 'house' };
 const ZMIN = 3, ZMAX = 30;
 const setZoom = d => { cam.dist = Math.min(ZMAX, Math.max(ZMIN, d)); };
-$('zin').onclick = () => setZoom(cam.dist * 0.75);
-$('zout').onclick = () => setZoom(cam.dist / 0.75);
+// whole-house camera (like Overcooked): frame your own house and its yards
+let houseView = null;
+function fitHouse() {
+  const h = Wd.houses[me.team];
+  const a = Wd.toWorld(h, -3.6, -5.0), b = Wd.toWorld(h, Wd.HW + 3.6, Wd.HD + 2.6);
+  const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), z0 = Math.min(a[1], b[1]), z1 = Math.max(a[1], b[1]);
+  const pitch = 60 * Math.PI / 180;
+  const test = (d, cz) => {
+    R.setCamera(canvas, { tx: (x0 + x1) / 2, ty: 0.6, tz: cz, dist: d, pitch });
+    let ok = true, minY = 9, maxY = -9;
+    for (const x of [x0, x1]) for (const z of [z0, z1]) for (const y of [0.6, 3.0]) {
+      const pr = R.project([x, y, z]);
+      if (!pr || Math.abs(pr[0]) > 0.97) ok = false;
+      if (pr) { minY = Math.min(minY, pr[1]); maxY = Math.max(maxY, pr[1]); }
+    }
+    return { ok: ok && maxY - minY < 1.9, mid: (minY + maxY) / 2 };
+  };
+  let cz = (z0 + z1) / 2, d = 10;
+  while (d < 90 && !test(d, cz).ok) d += 0.5;
+  // centre it vertically on screen (screen up = north = -z), then back off if needed
+  for (let n = 0; n < 8; n++) cz -= test(d, cz).mid * d * 0.3;
+  while (d < 90 && !test(d, cz).ok) d += 0.5;
+  houseView = { tx: (x0 + x1) / 2, ty: 0.6, tz: cz, dist: d, pitch, aspect: canvas.width / canvas.height };
+}
+$('zin').onclick = () => { if (cam.mode === 'house') { cam.mode = 'follow'; setZoom(7); } else setZoom(cam.dist * 0.75); };
+$('zout').onclick = () => { if (cam.mode === 'follow' && cam.dist < 12) setZoom(cam.dist / 0.75); else cam.mode = 'house'; };
 // temporary: cycle the look until the typhoon timeline drives it
-$('wx').onclick = () => { phase = (phase + 1) % R.PHASES.length; toast('天氣：' + R.PHASES[phase].name); };
+let manualWx = false;
 const pts = new Map(); let pinch0 = null;
 canvas.addEventListener('pointerdown', e => { pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const p = [...pts.values()]; pinch0 = { d: Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]), dist: cam.dist }; } });
 canvas.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); if (pinch0 && pts.size === 2) { const p = [...pts.values()]; setZoom(pinch0.dist * pinch0.d / Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1])); } });
@@ -291,7 +315,7 @@ const SKIN = [0.9, 0.72, 0.58].map(S2L), PANTS = [0.12, 0.13, 0.18].map(S2L), HA
 // o: { col, scale, phase, speed (m/s), carry, act, t, kind: 'player'|'grandma'|'kid', hair }
 const EYE = [0.03, 0.03, 0.04], MOUTH = [0.35, 0.06, 0.06].map(S2L), BOOT = [0.12, 0.16, 0.3].map(S2L), SHIRT_K = [0.95, 0.5, 0.12].map(S2L);
 function drawPerson(x, y, z, yaw, o) {
-  const sc = o.scale || 1, t = o.t;
+  const sc = (o.scale || 1) * 0.74, t = o.t;
   const q = quatAxisAngle([0, 1, 0], yaw);
   const running = o.speed > 4.2, moving = o.speed > 0.3;
   const amp = running ? 0.85 : moving ? 0.5 : 0;
@@ -332,8 +356,8 @@ function drawPerson(x, y, z, yaw, o) {
   limb(qb, -0.25, 1.36, 0, armL, 0.48, 0.1, 0.12, coat, SKIN, 0.1);
   limb(qb, 0.25, 1.36, 0, armR, 0.48, 0.1, 0.12, coat, SKIN, 0.1);
   // head and face
-  const hs = isK ? 1.18 : 1;
-  const hy = isP ? 1.58 : 1.56;
+  const hs = isK ? 1.55 : 1.38;
+  const hy = (isP ? 1.58 : 1.56) + 0.13 * (hs - 1);
   B(qb, 0, hy, 0.01, 0.27 * hs, 0.28 * hs, 0.26 * hs, SKIN);
   const fz = 0.01 + 0.13 * hs + 0.006;
   B(qb, -0.06 * hs, hy + 0.02 * hs, fz, EYE[0] * hs, EYE[1] * 1.4 * hs, 0.012, [0.02, 0.02, 0.02]);
@@ -380,7 +404,7 @@ function drawItems(t) {
     let x = it.x, y = it.y, z = it.z, yaw = it.yaw;
     if (it.holder) {
       const p = players.get(it.holder); if (!p) continue;
-      x = p.x + Math.sin(p.yaw) * 0.38; z = p.z + Math.cos(p.yaw) * 0.38; y = p.y + (def.heavy ? 1.35 : 0.95); yaw = p.yaw;
+      x = p.x + Math.sin(p.yaw) * 0.34; z = p.z + Math.cos(p.yaw) * 0.34; y = p.y + (def.heavy ? 1.08 : 0.72); yaw = p.yaw;
     }
     const q = quatAxisAngle([0, 1, 0], yaw);
     R.pushBox([x, y + def.size[1] / 2, z], def.size, q, def.col);
@@ -392,8 +416,8 @@ function drawItems(t) {
   for (const p of players.values()) {
     if (!p.useProg) continue;
     const qq = [0, 0, 0, 1];
-    R.pushBox([p.x, p.y + 2.25, p.z], [0.72, 0.09, 0.04], qq, BAR_BG);
-    R.pushBox([p.x - 0.35 + 0.35 * p.useProg, p.y + 2.25, p.z + 0.01], [0.7 * p.useProg, 0.07, 0.04], qq, BAR_FG, true);
+    R.pushBox([p.x, p.y + 2.0, p.z], [0.72, 0.09, 0.04], qq, BAR_BG);
+    R.pushBox([p.x - 0.35 + 0.35 * p.useProg, p.y + 2.0, p.z + 0.01], [0.7 * p.useProg, 0.07, 0.04], qq, BAR_FG, true);
   }
 }
 
@@ -428,10 +452,31 @@ function updateTags() {
   for (const r of roster) {
     const p = players.get(r.id), el = tagEls.get(r.id); if (!p || !el) continue;
     el.textContent = r.id === myId ? '你' : p.name;
-    const s = R.project([p.x, p.y + 2.05, p.z]);
+    const s = R.project([p.x, p.y + 1.85, p.z]);
     if (!s) { el.style.display = 'none'; continue; }
     el.style.display = 'block';
     el.style.transform = `translate(${(s[0] * 0.5 + 0.5) * W}px, ${(0.5 - s[1] * 0.5) * H}px) translate(-50%,-100%)`;
+  }
+}
+
+// ---------- top of the screen: time, phase, both houses' durability, your team's 狀況單
+let topT = 0, overShown = false;
+function updateTop() {
+  topT -= 1 / 60; if (topT > 0) return; topT = 0.1;
+  const S = Sim.S, ph = Sim.phaseAt(S.clock);
+  $('clock').textContent = Sim.clockText(S.clock) + '・' + ph.name;
+  const mine = me.team, other = 1 - mine;
+  const bar = (t, who) => `<div class="hp"><span>${who}</span><i><b style="width:${Math.max(0, S.houses[t].hp)}%;background:${t === mine ? '#5fd17a' : '#e0a040'}"></b></i><em>${Math.max(0, Math.round(S.houses[t].hp))}</em></div>`;
+  $('hps').innerHTML = bar(mine, '我們家') + bar(other, '對手家');
+  const tks = Sim.ticketView(mine).sort((a, b) => a.left - b.left).slice(0, 4);
+  $('tickets').innerHTML = tks.map(t => `<div class="tk${t.left / t.dur < 0.3 ? ' hot' : ''}"><b>${esc(t.label)}</b><small>${esc(t.fix)}</small><i><u style="width:${(t.left / t.dur) * 100}%"></u></i></div>`).join('');
+  if (S.over && !overShown) {
+    overShown = true;
+    const w = S.over.winner;
+    const lose = S.houses.map((H, i) => H.out ? i : -1).filter(i => i >= 0);
+    const loserTxt = lose.map(i => `${TEAM_NAME[i]}撐到 ${Sim.clockText(S.houses[i].outAt != null ? S.houses[i].outAt : S.over.at)}`).join('，');
+    $('over').innerHTML = `<div class="card"><h1>${w < 0 ? '平手' : (w === mine ? '我們贏了！' : '我們輸了')}</h1><p>${loserTxt}${w >= 0 ? `，${TEAM_NAME[w]}撐得比較久。` : ''}</p><button class="primary" onclick="location.reload()">回大廳</button></div>`;
+    $('over').style.display = 'flex';
   }
 }
 
@@ -446,8 +491,9 @@ function frame(now) {
     $('fps').textContent = `${fps.toFixed(0)} fps・${Math.round(resScale * 100)}%`;
   }
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
+  if (started && !manualWx) phase = Sim.phaseAt(Sim.S.clock).look;
   const ph = R.PHASES[phase];
-  nextLightning -= dt; if (nextLightning <= 0) { lightning = 1.2; nextLightning = 4 + Math.random() * 7; }
+  nextLightning -= dt; if (nextLightning <= 0) { if (ph.rain) lightning = 1.2; nextLightning = 4 + Math.random() * 7; }
   lightning = Math.max(0, lightning - dt * 5);
 
   if (started) {
@@ -461,6 +507,10 @@ function frame(now) {
         p.useAct = p.use ? p.use.act : '';
       }
       Sim.hostTick(dt, players);
+      Sim.eventTick(dt, hostEvent, (team, msg) => {
+        if (me.team === team) toast(msg);
+        for (const [id, c] of clients) { const q = players.get(id); if (q && q.team === team) try { c.conn.send({ t: 'toast', msg }); } catch (e) {} }
+      });
       gameTime = Sim.S.time;
     }
     // remote / AI players
@@ -477,14 +527,19 @@ function frame(now) {
       if (role === 'host') broadcast({ t: 'snap', time: gameTime, w: Sim.packState(), ps: [...players.entries()].map(([id, p]) => [id, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +p.yaw.toFixed(3), +p.mv.toFixed(2), p.hold, +p.useProg.toFixed(2), p.useAct || '']) });
       else if (hostConn && hostConn.open) hostConn.send({ t: 'st', x: me.x, y: me.y, z: me.z, yaw: me.yaw, mv: me.mv });
     }
-    // camera follows you
-    const k = Math.min(1, dt * 6);
-    cam.tx += (me.x - cam.tx) * k; cam.tz += (me.z - cam.tz) * k; cam.ty += (me.y + 0.8 - cam.ty) * k;
   }
-  const zf = Math.min(1, Math.max(0, (cam.dist - ZMIN) / (22 - ZMIN)));
-  cam.pitch = (46 + 12 * zf) * Math.PI / 180;
-
   R.resize(canvas, resScale);
+  if (started) {
+    const k = Math.min(1, dt * 5);
+    if (cam.mode === 'house') {
+      if (!houseView || Math.abs(houseView.aspect - canvas.width / canvas.height) > 0.01) fitHouse();
+      for (const key of ['tx', 'ty', 'tz', 'dist', 'pitch']) cam[key] += (houseView[key] - cam[key]) * k;
+    } else {
+      cam.tx += (me.x - cam.tx) * k; cam.tz += (me.z - cam.tz) * k; cam.ty += (me.y + 0.7 - cam.ty) * k;
+      const zf = Math.min(1, Math.max(0, (cam.dist - ZMIN) / (22 - ZMIN)));
+      cam.pitch += ((46 + 12 * zf) * Math.PI / 180 - cam.pitch) * k;
+    }
+  }
   R.setCamera(canvas, cam);
   R.clearBoxes();
   for (const [id, p] of players) {
@@ -494,7 +549,10 @@ function frame(now) {
   drawFamily(gameTime);
   if (started) { drawItems(gameTime); updateHints(dt); }
   R.flushEdits();
-  if (!NORENDER) R.draw({ ph, time: gameTime, lightning, waterCm: 0, cutaway: true, closeCut: cam.dist < 10, cutZ: cam.tz + 0.45, rainCx: cam.tx, rainCz: cam.tz, flash: null });
+  let flash = null;
+  if (started && !Sim.S.houses[me.team].power) flash = { pos: [me.x + Math.sin(me.yaw) * 0.2, me.y + 1.0, me.z + Math.cos(me.yaw) * 0.2], dir: v3.norm([Math.sin(me.yaw), -0.35, Math.cos(me.yaw)]) };
+  if (started) updateTop();
+  if (!NORENDER) R.draw({ ph, time: gameTime, lightning, waterCm: 0, cutaway: true, housePower: started ? Sim.S.houses.map(H => H.power) : [true, true], flash, cutMode: !started ? 0 : cam.mode === 'house' ? 2 : (cam.dist < 10 ? 1 : 0), cutZ: cam.tz + 0.45, rainCx: cam.tx, rainCz: cam.tz });
   if (started) updateTags();
   if (!STILL) requestAnimationFrame(frame);
 }
@@ -502,7 +560,7 @@ const STILL = new URLSearchParams(location.search).has('still');
 const NORENDER = new URLSearchParams(location.search).has('norender');
 
 // debug hooks for automated tests
-window.dbg = { setPhase: n => { phase = n; }, Sim, Wd, act: k => sendAct(k), toastText: () => $('toast').textContent, players, get roster() { return roster; }, get me() { return me; }, input, cam, frame: () => frame(performance.now()), canvas };
+window.dbg = { get houseView() { return houseView; }, setPhase: n => { phase = n; manualWx = true; }, Sim, Wd, act: k => sendAct(k), toastText: () => $('toast').textContent, players, get roster() { return roster; }, get me() { return me; }, input, cam, frame: () => frame(performance.now()), canvas };
 
 (async () => {
   try {

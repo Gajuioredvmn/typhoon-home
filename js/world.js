@@ -196,13 +196,13 @@ function buildHouse(o) {
   hb(18.0, FLOOR, 10.9, 23.0, EAVE, 11.1, o.wall);   // bath | bed3
   // interior doorways
   hb(6.4, FLOOR, 4.6, 6.6, 3.0, 5.5, 0);     // living -> master
-  hb(8.0, FLOOR, 6.9, 10.0, 3.0, 7.1, 0);    // living -> dining (wide opening)
-  hb(15.0, FLOOR, 6.9, 16.0, 3.0, 7.1, 0);   // living -> dining
+  hb(6.6, FLOOR, 6.9, 10.6, 3.0, 7.1, 0);    // living -> dining: two wide openings, wall kept behind the 神明桌
+  hb(14.0, FLOOR, 6.9, 17.9, 3.0, 7.1, 0);
   hb(17.9, FLOOR, 4.6, 18.1, 3.0, 5.5, 0);   // living -> bed2
-  hb(6.9, FLOOR, 9.6, 7.1, 3.0, 10.5, 0);    // dining -> kitchen
+  hb(6.9, FLOOR, 9.2, 7.1, 3.0, 10.9, 0);    // dining -> kitchen (wide)
   hb(17.9, FLOOR, 8.0, 18.1, 3.0, 8.8, 0);   // dining -> bath
   hb(17.9, FLOOR, 12.6, 18.1, 3.0, 13.5, 0); // dining -> bed3
-  hb(24.0, FLOOR, 6.9, 24.9, 3.0, 7.1, 0);   // garage -> laundry
+  hb(23.9, FLOOR, 6.9, 25.4, 3.0, 7.1, 0);   // garage -> laundry
   // main door (open, swung inward; hinge on the right when facing it from outside) + step
   wb('front', 11.6, 13.0, FLOOR, 3.0, 0, 0.2, 0);
   { const hx = o.flip ? 13.0 - vs : 11.6; hb(hx, FLOOR, 0.2, hx + vs, FLOOR + 2.1, 1.5, 28); }

@@ -154,7 +154,7 @@ export function project(p) {
 export function draw(env) {
   const ph = env.ph;
   uData.set(invVP, 0); uData.set(VP, 16);
-  uData.set([camPos[0], camPos[1], camPos[2], env.closeCut ? 1 : 0], 32);
+  uData.set([camPos[0], camPos[1], camPos[2], env.cutMode || 0], 32);
   uData.set([Wd.NX, Wd.NY, Wd.NZ, Wd.vs], 36);
   uData.set([Wd.BX, Wd.BY, Wd.BZ, env.time], 40);
   uData.set([ph.sunDir[0], ph.sunDir[1], ph.sunDir[2], ph.shadow], 44);
@@ -173,7 +173,8 @@ export function draw(env) {
   for (let i = 0; i < 24; i++) {
     const L = lamps[i]; if (!L) continue;
     uData.set([L.pos[0], L.pos[1], L.pos[2], 7.0], 84 + i * 4);
-    uData.set([3.2, 2.5, 1.6, 0], 180 + i * 4);
+    const on = !env.housePower || env.housePower[L.house] !== false;
+    uData.set(on ? [3.2, 2.5, 1.6, 0] : [0, 0, 0, 0], 180 + i * 4);
     uData.set([L.min[0], L.min[1], L.min[2], 0], 276 + i * 4);
     uData.set([L.max[0], L.max[1], L.max[2], 0], 372 + i * 4);
   }
