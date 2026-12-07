@@ -2,6 +2,7 @@
 import * as Wd from './world.js';
 import * as R from './render.js';
 import { hostRoom, joinRoom } from './net.js';
+import * as Sim from './sim.js';
 import { v3, quatAxisAngle, quatMul, qrotJS } from './mathx.js';
 
 const $ = id => document.getElementById(id);
@@ -34,7 +35,7 @@ function spawnPlayer(p) {
   const h = teamHouse(p.team);
   const s = SPAWN[p.slot % 2];
   const [x, z] = Wd.toWorld(h, s[0], s[1]);
-  const st = { x, y: Wd.FLOOR, z, yaw: h.flip ? 0 : Math.PI, mv: 0, slot: p.slot, team: p.team, name: p.name, ai: p.ai, dashT: 0, dashCd: 0, target: null, stuck: 0 };
+  const st = { id: p.id, x, y: Wd.FLOOR, z, yaw: h.flip ? 0 : Math.PI, mv: 0, slot: p.slot, team: p.team, name: p.name, ai: p.ai, dashT: 0, dashCd: 0, target: null, stuck: 0, hold: null, useHeld: false, use: null, useProg: 0 };
   st.tx = st.x; st.ty = st.y; st.tz = st.z; st.tyaw = st.yaw;
   players.set(p.id, st);
 }
@@ -97,6 +98,10 @@ function broadcast(m) { for (const c of clients.values()) { try { c.conn.open &&
 function hostOnData(conn, m) {
   const c = clients.get(conn.peer); if (!c) return;
   if (m.t === 'hello') { c.name = String(m.name || '玩家').slice(0, 8); if (!started) renderHostLobby(); }
+  else if (m.t === 'act' && started) {
+    const p = players.get(conn.peer); if (!p || p.ai) return;
+    hostAction(p, m.k, txt => { try { conn.send({ t: 'toast', msg: txt }); } catch (e) {} });
+  }
   else if (m.t === 'st' && started) {
     const p = players.get(conn.peer); if (!p || p.ai) return;
     p.tx = m.x; p.ty = m.y; p.tz = m.z; p.tyaw = m.yaw; p.mv = m.mv;
@@ -134,12 +139,16 @@ function clientOnData(m) {
   else if (m.t === 'roster') { roster = m.roster; for (const r of roster) { const p = players.get(r.id); if (p) { p.ai = r.ai; p.name = r.name; } } }
   else if (m.t === 'snap') {
     gameTime = m.time + 0.05;
+    Sim.unpackState(m.w);
     for (const s of m.ps) {
-      if (s[0] === myId) continue;
       const p = players.get(s[0]); if (!p) continue;
+      p.hold = s[6]; p.useProg = s[7];
+      if (s[0] === myId) continue;
       p.tx = s[1]; p.ty = s[2]; p.tz = s[3]; p.tyaw = s[4]; p.mv = s[5];
     }
   }
+  else if (m.t === 'ev') Sim.applyEvent(m.e);
+  else if (m.t === 'toast') toast(m.msg);
 }
 function showMsg(t) { $('msg').style.display = 'flex'; $('msg').textContent = t; }
 
@@ -151,6 +160,7 @@ function startGame(r) {
   $('game').style.display = 'block';
   players.clear();
   for (const p of roster) spawnPlayer(p);
+  Sim.initSim();
   me = players.get(myId);
   const mine = roster.find(x => x.id === myId);
   $('teamTag').textContent = `你是 ${TEAM_NAME[mine.team]}・${mine.team === 0 ? '南邊（紅瓦）' : '北邊（灰瓦）'}的房子`;
@@ -181,18 +191,34 @@ const joyEnd = e => { if (e.pointerId !== joy.id) return; joy.id = null; input.j
 $('joyZone').addEventListener('pointerup', joyEnd);
 $('joyZone').addEventListener('pointercancel', joyEnd);
 const keys = new Set();
-addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space') input.dash = true; if (e.code === 'KeyJ') press('grab'); if (e.code === 'KeyK') press('use'); if (e.code === 'KeyL') press('throw'); });
+addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space') input.dash = true; if (e.code === 'KeyJ' && !e.repeat) press('grab'); if (e.code === 'KeyK' && !e.repeat) press('use'); if (e.code === 'KeyL' && !e.repeat) press('throw'); });
 addEventListener('keyup', e => keys.delete(e.code));
+// grab / throw / use go to the host, which judges them for everyone
+function sendAct(k) {
+  if (!started) return;
+  if (role === 'host') hostAction(me, k, toast);
+  else if (hostConn && hostConn.open) hostConn.send({ t: 'act', k });
+  if (k === 'useDown') me.useHeld = true; else if (k === 'useUp') me.useHeld = false;
+}
 function press(b) {
   if (b === 'dash') { input.dash = true; return; }
-  toast('「' + { grab: '拿／放', use: '使用', throw: '丟' }[b] + '」會在下一步加入工序時開放');
+  sendAct(b === 'use' ? 'useDown' : b);
 }
 for (const b of ['grab', 'use', 'throw', 'dash']) {
   const el = $('b_' + b);
-  el.addEventListener('pointerdown', e => { e.preventDefault(); el.classList.add('down'); press(b); });
-  el.addEventListener('pointerup', () => el.classList.remove('down'));
-  el.addEventListener('pointercancel', () => el.classList.remove('down'));
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.classList.add('down'); el.setPointerCapture(e.pointerId); press(b); });
+  const up = () => { el.classList.remove('down'); if (b === 'use') sendAct('useUp'); };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
 }
+addEventListener('keyup', e => { if (e.code === 'KeyK') sendAct('useUp'); });
+function hostAction(p, k, tell) {
+  if (k === 'grab') Sim.doGrab(p, tell);
+  else if (k === 'throw') Sim.doThrow(p, tell);
+  else if (k === 'useDown') { p.useHeld = true; p.use = null; p._tell = tell; }
+  else if (k === 'useUp') p.useHeld = false;
+}
+function hostEvent(e) { Sim.applyEvent(e); broadcast({ t: 'ev', e }); }
 let toastT = 0;
 function toast(t) { $('toast').textContent = t; $('toast').style.opacity = 1; toastT = 2; }
 
@@ -225,7 +251,10 @@ function moveActor(p, jx, jz, dash, dt) {
   p.dashCd = Math.max(0, p.dashCd - dt);
   if (dash && p.dashCd <= 0) { p.dashT = 0.18; p.dashCd = 0.9; }
   const mag = Math.hypot(jx, jz);
-  let sp = SPEED * Math.min(1, mag);
+  const held = p.hold ? Sim.S.items.get(p.hold) : null;
+  const heavy = held && Sim.ITEM[held.type].heavy;
+  if (heavy) p.dashT = 0;
+  let sp = SPEED * Math.min(1, mag) * (heavy ? 0.6 : 1);
   if (p.dashT > 0) { p.dashT -= dt; sp = DASH; if (mag < 0.1) { jx = Math.sin(p.yaw); jz = Math.cos(p.yaw); } }
   const n = Math.hypot(jx, jz) || 1;
   // camera looks north (-z), so the stick maps straight onto world x/z
@@ -272,23 +301,50 @@ function drawDog(x, y, z, yaw, col, phase) {
   for (const [lx, lz, ph] of [[-0.07, 0.18, 1], [0.07, 0.18, -1], [-0.07, -0.18, -1], [0.07, -0.18, 1]]) R.pushBox(at(lx, 0.12, lz + sw * 0.05 * ph), [0.06, 0.24, 0.06], q, col);
   R.pushBox(at(0, 0.45, -0.32), [0.05, 0.05, 0.16], quatMul(q, quatAxisAngle([1, 0, 0], -0.6 + sw * 0.3)), col);
 }
-// family (same members in both houses); placeholder walking loops until the family system arrives
-const FAMILY = [
-  { kind: 'g', col: [0.52, 0.3, 0.56], path: [[11.7, 5.0], [11.7, 6.9]], speed: 0.45 },
-  { kind: 'k', col: [0.95, 0.5, 0.12], path: [[5.4, 1.0], [5.4, 3.0]], speed: 1.6 },
-  { kind: 'd', col: [0.55, 0.36, 0.2], path: [[1.0, 4.2], [3.6, 4.2]], speed: 1.8 },
-].map(c => ({ ...c, col: c.col.map(S2L), len: Math.hypot(c.path[1][0] - c.path[0][0], c.path[1][1] - c.path[0][1]) }));
+// family (same members in both houses); placeholders until the family system arrives
+const FAM_COL = { g: [0.52, 0.3, 0.56].map(S2L), k: [0.95, 0.5, 0.12].map(S2L), d: [0.55, 0.36, 0.2].map(S2L) };
 function drawFamily(t) {
-  for (const h of Wd.houses) for (const f of FAMILY) {
-    let d = (t * f.speed) % (f.len * 2); const back = d > f.len; if (back) d = 2 * f.len - d;
-    const u = d / f.len;
-    const lx = f.path[0][0] + (f.path[1][0] - f.path[0][0]) * u, lz = f.path[0][1] + (f.path[1][1] - f.path[0][1]) * u;
-    const [x, z] = Wd.toWorld(h, lx, lz);
-    const [a, b] = Wd.toWorld(h, f.path[0][0], f.path[0][1]), [c, e] = Wd.toWorld(h, f.path[1][0], f.path[1][1]);
-    let yaw = Math.atan2(c - a, e - b); if (back) yaw += Math.PI;
-    if (f.kind === 'd') drawDog(x, Wd.FLOOR, z, yaw, f.col, t * 12);
-    else drawPerson(x, Wd.FLOOR, z, yaw, f.col, f.kind === 'k' ? 0.68 : 0.92, t * f.speed * 6, true, false, f.kind === 'g' ? [0.75, 0.75, 0.75].map(S2L) : null);
+  for (const h of Wd.houses) for (const f of Sim.FAMILY) {
+    const q = Sim.familyPose(h, f, t);
+    if (f.key === 'd') drawDog(q.x, Wd.FLOOR, q.z, q.yaw, FAM_COL.d, t * 12);
+    else drawPerson(q.x, Wd.FLOOR, q.z, q.yaw, FAM_COL[f.key], f.key === 'k' ? 0.68 : 0.92, t * f.speed * 6, true, false, f.key === 'g' ? [0.75, 0.75, 0.75].map(S2L) : null);
   }
+}
+
+// items: lying around, on stations, or carried in front of the holder
+const STEAM = [0.85, 0.85, 0.85].map(S2L), BAR_BG = [0.05, 0.05, 0.05], BAR_FG = [0.95, 0.6, 0.15].map(S2L);
+function drawItems(t) {
+  for (const it of Sim.S.items.values()) {
+    const def = Sim.ITEM[it.type];
+    let x = it.x, y = it.y, z = it.z, yaw = it.yaw;
+    if (it.holder) {
+      const p = players.get(it.holder); if (!p) continue;
+      x = p.x + Math.sin(p.yaw) * 0.38; z = p.z + Math.cos(p.yaw) * 0.38; y = p.y + (def.heavy ? 1.35 : 0.95); yaw = p.yaw;
+    }
+    const q = quatAxisAngle([0, 1, 0], yaw);
+    R.pushBox([x, y + def.size[1] / 2, z], def.size, q, def.col);
+    if (it.type === 'board') R.pushBox([x, y + def.size[1] * 1.2, z], [def.size[0] * 0.9, def.size[1] * 0.4, def.size[2] * 0.95], q, def.col);
+    if (it.type === 'kit') R.pushBox([x, y + def.size[1] + 0.005, z], [0.1, 0.01, 0.03], q, [0.8, 0.02, 0.02]), R.pushBox([x, y + def.size[1] + 0.005, z], [0.03, 0.01, 0.1], q, [0.8, 0.02, 0.02]);
+    if (it.type === 'kettle' && it.heat >= 1 && it.water > 0) for (let k = 0; k < 3; k++) { const f = (t * 0.7 + k / 3) % 1; R.pushBox([x + Math.sin(t * 3 + k) * 0.05, y + 0.25 + f * 0.5, z], [0.06 * (1 - f) + 0.02, 0.06 * (1 - f) + 0.02, 0.06 * (1 - f) + 0.02], q, STEAM); }
+  }
+  // progress bars over players who are holding "使用"
+  for (const p of players.values()) {
+    if (!p.useProg) continue;
+    const qq = [0, 0, 0, 1];
+    R.pushBox([p.x, p.y + 2.25, p.z], [0.72, 0.09, 0.04], qq, BAR_BG);
+    R.pushBox([p.x - 0.35 + 0.35 * p.useProg, p.y + 2.25, p.z + 0.01], [0.7 * p.useProg, 0.07, 0.04], qq, BAR_FG, true);
+  }
+}
+
+// button labels show what will happen
+let hintT = 0;
+function updateHints(dt) {
+  hintT -= dt; if (hintT > 0) return; hintT = 0.15;
+  const u = Sim.useTarget(me), g = Sim.grabTarget(me);
+  $('h_use').textContent = u ? u.label : '';
+  $('h_grab').textContent = g ? g.label : '';
+  const held = me.hold ? Sim.S.items.get(me.hold) : null;
+  $('holding').textContent = held ? '手上：' + Sim.ITEM[held.type].name + (held.type === 'kettle' ? `（水 ${held.water}/3${held.heat >= 1 ? '，滾了' : ''}）` : '') : '';
 }
 
 // ---------- name tags
@@ -334,6 +390,14 @@ function frame(now) {
     if (role === 'host') gameTime += dt;
     else gameTime += dt;
     stepMe(dt);
+    if (role === 'host') {
+      for (const p of players.values()) {
+        Sim.useTick(p, dt, p._tell || (() => {}), hostEvent);
+        p.useProg = p.use ? Math.min(1, p.use.t / p.use.need) : 0;
+      }
+      Sim.hostTick(dt, players);
+      gameTime = Sim.S.time;
+    }
     // remote / AI players
     for (const [id, p] of players) {
       if (id === myId) continue;
@@ -345,7 +409,7 @@ function frame(now) {
     sendT += dt;
     if (sendT >= 0.05) {
       sendT = 0;
-      if (role === 'host') broadcast({ t: 'snap', time: gameTime, ps: [...players.entries()].map(([id, p]) => [id, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +p.yaw.toFixed(3), +p.mv.toFixed(2)]) });
+      if (role === 'host') broadcast({ t: 'snap', time: gameTime, w: Sim.packState(), ps: [...players.entries()].map(([id, p]) => [id, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +p.yaw.toFixed(3), +p.mv.toFixed(2), p.hold, +p.useProg.toFixed(2)]) });
       else if (hostConn && hostConn.open) hostConn.send({ t: 'st', x: me.x, y: me.y, z: me.z, yaw: me.yaw, mv: me.mv });
     }
     // camera follows you
@@ -360,6 +424,7 @@ function frame(now) {
   R.clearBoxes();
   for (const [id, p] of players) drawPerson(p.x, p.y, p.z, p.yaw, SLOT_COLOR[p.slot], 1, gameTime * 9 + p.slot, p.mv > 0.3, true);
   drawFamily(gameTime);
+  if (started) { drawItems(gameTime); updateHints(dt); }
   R.flushEdits();
   if (!NORENDER) R.draw({ ph, time: gameTime, lightning, waterCm: 0, cutaway: true, closeCut: cam.dist < 10, cutZ: cam.tz + 0.45, rainCx: cam.tx, rainCz: cam.tz, flash: null });
   if (started) updateTags();
@@ -369,7 +434,7 @@ const STILL = new URLSearchParams(location.search).has('still');
 const NORENDER = new URLSearchParams(location.search).has('norender');
 
 // debug hooks for automated tests
-window.dbg = { players, get roster() { return roster; }, get me() { return me; }, input, cam, frame: () => frame(performance.now()), canvas };
+window.dbg = { Sim, Wd, act: k => sendAct(k), toastText: () => $('toast').textContent, players, get roster() { return roster; }, get me() { return me; }, input, cam, frame: () => frame(performance.now()), canvas };
 
 (async () => {
   try {

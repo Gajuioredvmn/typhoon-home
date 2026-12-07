@@ -47,6 +47,8 @@ P(41, .40, .27, .16);     // dark wood headboard
 P(42, .87, .89, .91, 1);  // frosted glass
 P(43, .30, .31, .33);     // generator engine
 P(44, .90, .89, .86, 4);  // ceiling boards
+P(45, .74, .66, .47);     // sandbag cloth
+P(46, .62, .46, .28);     // board planks over windows
 export const S2L = x => Math.pow(x, 2.2);
 export const palData = new Float32Array(48 * 4);
 PAL.forEach((p, i) => { palData[i * 4] = S2L(p[0]); palData[i * 4 + 1] = S2L(p[1]); palData[i * 4 + 2] = S2L(p[2]); palData[i * 4 + 3] = p[3]; });
@@ -163,7 +165,7 @@ function buildHouse(o) {
       const mid = wmap(w, am, 0.1);
       const out = wmap(w, am, -1);
       const c = tw(mid[0], mid[1]), c2 = tw(out[0], out[1]);
-      windows.push({ house: o.id, cells, mat: glassMat, center: [c[0], (y0 + y1) / 2, c[1]], out: [c2[0] - c[0], 0, c2[1] - c[1]], broken: false, room });
+      windows.push({ house: o.id, wall: w, a0, a1, y0, y1, boarded: false, cells, mat: glassMat, center: [c[0], (y0 + y1) / 2, c[1]], out: [c2[0] - c[0], 0, c2[1] - c[1]], broken: false, room });
     }
   };
   win('front', 4.5, 6.5, 0.9, 2.1, 9, '客廳');
@@ -188,6 +190,9 @@ function buildHouse(o) {
   hb(0.2, FLOOR, 6.7, 3.6, FLOOR + 0.8, 7.3, 11);
   hb(0.2, FLOOR + 0.8, 6.65, 3.6, FLOOR + 0.86, 7.3, 18);
   hb(2.4, FLOOR + 0.86, 6.8, 3.2, FLOOR + 0.92, 7.2, 24);
+  hb(0.45, FLOOR + 0.62, 6.75, 1.25, FLOOR + 0.86, 7.2, 27);   // stainless sink
+  hb(0.55, FLOOR + 0.66, 6.85, 1.15, FLOOR + 0.86, 7.1, 0);
+  hb(0.8, FLOOR + 0.86, 7.15, 0.9, FLOOR + 1.12, 7.25, 27);    // faucet
   hb(3.7, FLOOR, 6.6, 4.4, FLOOR + 1.75, 7.3, 17);
   hb(1.0, FLOOR + 0.68, 4.4, 2.2, FLOOR + 0.75, 5.2, 11);
   hb(1.05, FLOOR, 4.45, 1.15, FLOOR + 0.68, 4.55, 11); hb(2.05, FLOOR, 4.45, 2.15, FLOOR + 0.68, 4.55, 11);
@@ -293,7 +298,6 @@ function buildHouse(o) {
     // generator must stay outdoors (exhaust), on the west side yard, with a fuel can
     hb(-1.6, GROUND, 3.0, -0.7, GROUND + 0.55, 3.6, 35);
     hb(-1.5, GROUND + 0.08, 3.08, -0.8, GROUND + 0.45, 3.52, 43);
-    hb(-1.62, GROUND, 3.9, -1.3, GROUND + 0.36, 4.15, 36);
     // sand pile and a loose metal sheet in the east side yard
     for (let k = 0; k < NZ; k++) for (let i = 0; i < NX; i++) {
       const x = (i + .5) * vs, z = (k + .5) * vs;
@@ -404,4 +408,42 @@ export function moveChar(x, y, z, dx, dz) {
   const g = groundAt(nx, nz, y);
   const ny = g > y ? g : Math.max(g, y - 0.25);
   return [nx, ny, nz];
+}
+
+// ---- edits made during play (all peers apply the same edit)
+function fillTracked(x0, y0, z0, x1, y1, z1, m) {
+  const cells = [];
+  fillBox(x0, y0, z0, x1, y1, z1, m, cells);
+  if (!cells.length) return;
+  let i0 = 1e9, j0 = 1e9, k0 = 1e9, i1 = -1, j1 = -1, k1 = -1;
+  for (const b of cells) {
+    const i = b % NX, j = Math.floor(b / NX) % NY, k = Math.floor(b / (NX * NY));
+    i0 = Math.min(i0, i); j0 = Math.min(j0, j); k0 = Math.min(k0, k); i1 = Math.max(i1, i); j1 = Math.max(j1, j); k1 = Math.max(k1, k);
+  }
+  markDirty(i0, j0, k0, i1, j1, k1);
+}
+function wallBoxW(h, w, a0, a1, y0, y1, d0, d1, m) {
+  const map = (a, d) => w === 'front' ? [a, d] : w === 'back' ? [a, 7.5 - d] : w === 'left' ? [d, a] : [14 - d, a];
+  const p = toWorld(h, ...map(a0, d0)), q = toWorld(h, ...map(a1, d1));
+  fillTracked(p[0], y0, p[1], q[0], y1, q[1], m);
+}
+// nail boards across the inside face of a window
+export function boardWindow(wi) {
+  const win = windows[wi]; if (!win || win.boarded) return;
+  win.boarded = true;
+  const h = houses[win.house];
+  for (let y = win.y0 - 0.05; y < win.y1 + 0.05; y += 0.22) wallBoxW(h, win.wall, win.a0 - 0.08, win.a1 + 0.08, y, y + 0.16, 0.2, 0.2 + Math.max(vs, 0.05), 46);
+  wallBoxW(h, win.wall, win.a0 + 0.05, win.a0 + 0.05 + vs, win.y0 - 0.05, win.y1 + 0.05, 0.2 + vs, 0.2 + 2 * vs, 46);
+  wallBoxW(h, win.wall, win.a1 - 0.05 - vs, win.a1 - 0.05, win.y0 - 0.05, win.y1 + 0.05, 0.2 + vs, 0.2 + 2 * vs, 46);
+}
+// sandbags outside the front door: 3 across, 2 layers (low enough to step over)
+export const DOOR_BAGS = 6;
+export function placeSandbag(hi, n) {
+  const h = houses[hi];
+  const col = n % 3, layer = Math.floor(n / 3);
+  const a0 = 1.38 + col * 0.42;
+  const y0 = GROUND + layer * 0.18;
+  wallBoxW(h, 'front', a0, a0 + 0.34, y0, y0 + 0.17, -0.9, -0.5, 45);
+  // tied end of the bag, a little darker
+  wallBoxW(h, 'front', a0 + 0.12, a0 + 0.22, y0 + 0.05, y0 + 0.17, -0.9 - Math.max(vs, 0.05), -0.9, 46);
 }

@@ -38,6 +38,10 @@
   #b_grab{left:12px;top:58px}
   #b_throw{left:58px;top:0}
   #b_dash{left:58px;bottom:0}
+  #hints{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:calc(max(16px,env(safe-area-inset-bottom)) + 200px);z-index:5;background:rgba(0,0,0,.5);border-radius:10px;padding:6px 10px;font-size:12px;line-height:1.6;max-width:220px;pointer-events:none}
+  #hints b{color:#ffc46b;font-weight:700}
+  #holding{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:5;background:rgba(0,0,0,.55);border-radius:12px;padding:4px 12px;font-size:13px;pointer-events:none}
+  #holding:empty,#hints span:empty{display:none}
   #toast{position:fixed;left:50%;top:60px;transform:translateX(-50%);background:rgba(0,0,0,.65);padding:7px 14px;border-radius:14px;font-size:13px;opacity:0;transition:opacity .3s;z-index:7;pointer-events:none;white-space:nowrap}
   #tags{position:fixed;inset:0;pointer-events:none;z-index:3}
   .tag{position:absolute;left:0;top:0;padding:2px 7px;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.4)}
@@ -75,6 +79,8 @@
     <button class="ab" id="b_use">使用</button>
     <button class="ab" id="b_dash">衝刺</button>
   </div>
+  <div id="hints"><div><b>拿／放</b> <span id="h_grab"></span></div><div><b>使用</b>（按住）<span id="h_use"></span></div></div>
+  <div id="holding"></div>
   <div id="tags"></div>
   <div id="toast"></div>
 </div>
