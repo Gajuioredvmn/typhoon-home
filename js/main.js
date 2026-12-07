@@ -1,0 +1,381 @@
+// 颱風天守家：大廳、分隊、操控、同步
+import * as Wd from './world.js';
+import * as R from './render.js';
+import { hostRoom, joinRoom } from './net.js';
+import { v3, quatAxisAngle, quatMul, qrotJS } from './mathx.js';
+
+const $ = id => document.getElementById(id);
+const canvas = $('c');
+const S2L = Wd.S2L;
+
+// ---------- roster / teams
+const TEAM_NAME = ['紅隊', '藍隊'];
+const SLOT_COLOR = [[0.82, 0.16, 0.12], [0.95, 0.72, 0.1], [0.16, 0.36, 0.82], [0.18, 0.62, 0.3]].map(c => c.map(S2L));
+const SLOT_CSS = ['#d23a2a', '#e6b21a', '#2e5ed6', '#2f9e4c'];
+const AI_NAMES = ['AI 阿明', 'AI 小美', 'AI 阿華', 'AI 小強'];
+// spawn spots in each house (local coords: lx along the street, lz from the front wall)
+const SPAWN = [[1.6, 1.3], [5.6, 1.3]];
+// spots AI teammates wander between (inside the house, clear of furniture)
+const WANDER = [[1.0, 1.0], [6.2, 1.0], [6.2, 2.2], [1.2, 2.2], [1.0, 4.1], [3.8, 4.1], [3.8, 6.1], [0.9, 6.1], [5.6, 3.9], [7.8, 0.9], [13.0, 0.9], [12.0, 2.6], [8.0, 4.0], [12.2, 6.8], [11.8, 5.2]];
+
+let role = null;          // 'host' | 'client'
+let myId = null;
+let peerObj = null, hostConn = null;
+const clients = new Map(); // host: peerId -> {conn, name}
+let roster = [];           // [{id, name, team, slot, ai}]
+let started = false;
+
+// ---------- player state (positions are client-authoritative for each human; host runs the AIs)
+const players = new Map(); // id -> {x,y,z,yaw,mv, tx,ty,tz,tyaw, slot, team, name, ai, dashT, dashCd, target}
+let gameTime = 0;
+
+function teamHouse(team) { return Wd.houses[team]; }
+function spawnPlayer(p) {
+  const h = teamHouse(p.team);
+  const s = SPAWN[p.slot % 2];
+  const [x, z] = Wd.toWorld(h, s[0], s[1]);
+  const st = { x, y: Wd.FLOOR, z, yaw: h.flip ? 0 : Math.PI, mv: 0, slot: p.slot, team: p.team, name: p.name, ai: p.ai, dashT: 0, dashCd: 0, target: null, stuck: 0 };
+  st.tx = st.x; st.ty = st.y; st.tz = st.z; st.tyaw = st.yaw;
+  players.set(p.id, st);
+}
+
+// ---------- lobby UI
+function showLobby(html) { $('lobby').style.display = 'flex'; $('lobbyBody').innerHTML = html; }
+function lobbyError(e) { $('err').textContent = e.message || String(e); }
+let cachedName = null;
+function myName() {
+  if (cachedName) return cachedName;
+  const n = (($('name') && $('name').value) || '').trim().slice(0, 8);
+  try { localStorage.setItem('th_name', n); } catch (e) {}
+  cachedName = n || '玩家';
+  return cachedName;
+}
+try { $('name').value = localStorage.getItem('th_name') || ''; } catch (e) {}
+
+$('btnHost').onclick = async () => {
+  myName();
+  $('err').textContent = '開房中…';
+  try {
+    const { peer, code } = await hostRoom({
+      onJoin: conn => { if (started || clients.size >= 3) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 300); return; } clients.set(conn.peer, { conn, name: '玩家' }); },
+      onData: (conn, m) => hostOnData(conn, m),
+      onLeave: conn => hostOnLeave(conn),
+    });
+    peerObj = peer; role = 'host'; myId = 'host';
+    $('err').textContent = '';
+    renderHostLobby(code);
+  } catch (e) { lobbyError(e); }
+};
+$('btnJoin').onclick = async () => {
+  myName();
+  const code = ($('code').value || '').trim();
+  if (!/^\d{4}$/.test(code)) { lobbyError(new Error('請輸入 4 位數房間代碼')); return; }
+  $('err').textContent = '連線中…';
+  try {
+    const { peer, conn } = await joinRoom(code, { onData: m => clientOnData(m), onClose: () => { if (!ended) showMsg('和房主的連線中斷了。'); } });
+    peerObj = peer; hostConn = conn; role = 'client'; myId = peer.id;
+    conn.send({ t: 'hello', name: myName() });
+    $('err').textContent = '';
+    showLobby(`<div class="big">已加入房間 ${code}</div><div id="plist"></div><p class="dim">等待房主開始遊戲…</p>`);
+  } catch (e) { lobbyError(e); }
+};
+let hostCode = '';
+function renderHostLobby(code) {
+  hostCode = code || hostCode;
+  const names = [myName() + '（房主）', ...[...clients.values()].map(c => c.name)];
+  showLobby(`<div class="big">房間代碼 <b>${hostCode}</b></div>
+    <p class="dim">請其他人在首頁輸入這組代碼加入。最多 4 人（2v2），空位由 AI 補上；開始時系統會隨機分隊。</p>
+    <div id="plist">${names.map(n => `<div class="pl">${esc(n)}</div>`).join('')}</div>
+    <button id="btnStart" class="primary">開始遊戲</button>`);
+  $('btnStart').onclick = hostStart;
+  broadcast({ t: 'lobby', names });
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// ---------- host side
+function broadcast(m) { for (const c of clients.values()) { try { c.conn.open && c.conn.send(m); } catch (e) {} } }
+function hostOnData(conn, m) {
+  const c = clients.get(conn.peer); if (!c) return;
+  if (m.t === 'hello') { c.name = String(m.name || '玩家').slice(0, 8); if (!started) renderHostLobby(); }
+  else if (m.t === 'st' && started) {
+    const p = players.get(conn.peer); if (!p || p.ai) return;
+    p.tx = m.x; p.ty = m.y; p.tz = m.z; p.tyaw = m.yaw; p.mv = m.mv;
+  }
+}
+function hostOnLeave(conn) {
+  const c = clients.get(conn.peer); if (!c) return;
+  clients.delete(conn.peer);
+  if (!started) { renderHostLobby(); return; }
+  // a player who drops out is taken over by an AI so the team keeps its numbers
+  const p = players.get(conn.peer);
+  if (p) { p.ai = true; p.name = p.name + '（AI 代打）'; }
+  const r = roster.find(r => r.id === conn.peer); if (r) { r.ai = true; r.name = p ? p.name : r.name; }
+  broadcast({ t: 'roster', roster });
+}
+function hostStart() {
+  const humans = [{ id: 'host', name: myName() }, ...[...clients.entries()].map(([id, c]) => ({ id, name: c.name }))];
+  // random team assignment; AIs fill the empty slots, spread so both teams get the same number of AIs
+  for (let i = humans.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [humans[i], humans[j]] = [humans[j], humans[i]]; }
+  const slotOrder = [0, 2, 1, 3];
+  roster = [];
+  humans.forEach((h, i) => roster.push({ id: h.id, name: h.name, slot: slotOrder[i], team: slotOrder[i] < 2 ? 0 : 1, ai: false }));
+  for (let i = humans.length; i < 4; i++) roster.push({ id: 'ai' + i, name: AI_NAMES[i], slot: slotOrder[i], team: slotOrder[i] < 2 ? 0 : 1, ai: true });
+  roster.sort((a, b) => a.slot - b.slot);
+  for (const c of clients.keys()) clients.get(c).conn.send({ t: 'start', roster, you: c });
+  startGame(roster);
+}
+
+// ---------- client side
+let ended = false;
+function clientOnData(m) {
+  if (m.t === 'lobby') { const el = $('plist'); if (el) el.innerHTML = m.names.map(n => `<div class="pl">${esc(n)}</div>`).join(''); }
+  else if (m.t === 'full') { showMsg('房間已滿或遊戲已經開始。'); }
+  else if (m.t === 'start') { myId = m.you; startGame(m.roster); }
+  else if (m.t === 'roster') { roster = m.roster; for (const r of roster) { const p = players.get(r.id); if (p) { p.ai = r.ai; p.name = r.name; } } }
+  else if (m.t === 'snap') {
+    gameTime = m.time + 0.05;
+    for (const s of m.ps) {
+      if (s[0] === myId) continue;
+      const p = players.get(s[0]); if (!p) continue;
+      p.tx = s[1]; p.ty = s[2]; p.tz = s[3]; p.tyaw = s[4]; p.mv = s[5];
+    }
+  }
+}
+function showMsg(t) { $('msg').style.display = 'flex'; $('msg').textContent = t; }
+
+// ---------- game start
+let me = null;
+function startGame(r) {
+  roster = r; started = true;
+  $('lobby').style.display = 'none';
+  $('game').style.display = 'block';
+  players.clear();
+  for (const p of roster) spawnPlayer(p);
+  me = players.get(myId);
+  const mine = roster.find(x => x.id === myId);
+  $('teamTag').textContent = `你是 ${TEAM_NAME[mine.team]}・${mine.team === 0 ? '南邊（紅瓦）' : '北邊（灰瓦）'}的房子`;
+  $('teamTag').style.background = SLOT_CSS[mine.slot];
+  cam.tx = me.x; cam.tz = me.z; cam.ty = me.y + 0.8;
+  buildTags();
+}
+
+// ---------- input: joystick + 4 buttons (keyboard for desktop testing)
+const input = { jx: 0, jz: 0, dash: false };
+const joy = { id: null, ox: 0, oy: 0 };
+const JR = 60;
+$('joyZone').addEventListener('pointerdown', e => {
+  joy.id = e.pointerId; joy.ox = e.clientX; joy.oy = e.clientY;
+  $('joyBase').style.display = 'block';
+  $('joyBase').style.left = (e.clientX - JR) + 'px'; $('joyBase').style.top = (e.clientY - JR) + 'px';
+  $('joyKnob').style.transform = 'translate(0px,0px)';
+  e.currentTarget.setPointerCapture(e.pointerId);
+});
+$('joyZone').addEventListener('pointermove', e => {
+  if (e.pointerId !== joy.id) return;
+  let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
+  const l = Math.hypot(dx, dy); if (l > JR) { dx *= JR / l; dy *= JR / l; }
+  input.jx = dx / JR; input.jz = dy / JR;
+  $('joyKnob').style.transform = `translate(${dx}px,${dy}px)`;
+});
+const joyEnd = e => { if (e.pointerId !== joy.id) return; joy.id = null; input.jx = input.jz = 0; $('joyBase').style.display = 'none'; };
+$('joyZone').addEventListener('pointerup', joyEnd);
+$('joyZone').addEventListener('pointercancel', joyEnd);
+const keys = new Set();
+addEventListener('keydown', e => { keys.add(e.code); if (e.code === 'Space') input.dash = true; if (e.code === 'KeyJ') press('grab'); if (e.code === 'KeyK') press('use'); if (e.code === 'KeyL') press('throw'); });
+addEventListener('keyup', e => keys.delete(e.code));
+function press(b) {
+  if (b === 'dash') { input.dash = true; return; }
+  toast('「' + { grab: '拿／放', use: '使用', throw: '丟' }[b] + '」會在下一步加入工序時開放');
+}
+for (const b of ['grab', 'use', 'throw', 'dash']) {
+  const el = $('b_' + b);
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.classList.add('down'); press(b); });
+  el.addEventListener('pointerup', () => el.classList.remove('down'));
+  el.addEventListener('pointercancel', () => el.classList.remove('down'));
+}
+let toastT = 0;
+function toast(t) { $('toast').textContent = t; $('toast').style.opacity = 1; toastT = 2; }
+
+// ---------- camera (follows you; pinch or buttons to zoom)
+const cam = { tx: 16, ty: 1, tz: 20, dist: 9, pitch: 0.9 };
+const ZMIN = 3, ZMAX = 30;
+const setZoom = d => { cam.dist = Math.min(ZMAX, Math.max(ZMIN, d)); };
+$('zin').onclick = () => setZoom(cam.dist * 0.75);
+$('zout').onclick = () => setZoom(cam.dist / 0.75);
+const pts = new Map(); let pinch0 = null;
+canvas.addEventListener('pointerdown', e => { pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const p = [...pts.values()]; pinch0 = { d: Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]), dist: cam.dist }; } });
+canvas.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); if (pinch0 && pts.size === 2) { const p = [...pts.values()]; setZoom(pinch0.dist * pinch0.d / Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1])); } });
+const ptEnd = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = null; };
+canvas.addEventListener('pointerup', ptEnd); canvas.addEventListener('pointercancel', ptEnd);
+canvas.addEventListener('wheel', e => { setZoom(cam.dist * (1 + e.deltaY * 0.001)); e.preventDefault(); }, { passive: false });
+
+// ---------- movement
+const SPEED = 3.0, DASH = 8.0;
+function stepMe(dt) {
+  let jx = input.jx, jz = input.jz;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) jx -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) jx += 1;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) jz -= 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) jz += 1;
+  const l = Math.hypot(jx, jz); if (l > 1) { jx /= l; jz /= l; }
+  moveActor(me, jx, jz, input.dash, dt);
+  input.dash = false;
+}
+function moveActor(p, jx, jz, dash, dt) {
+  p.dashCd = Math.max(0, p.dashCd - dt);
+  if (dash && p.dashCd <= 0) { p.dashT = 0.18; p.dashCd = 0.9; }
+  const mag = Math.hypot(jx, jz);
+  let sp = SPEED * Math.min(1, mag);
+  if (p.dashT > 0) { p.dashT -= dt; sp = DASH; if (mag < 0.1) { jx = Math.sin(p.yaw); jz = Math.cos(p.yaw); } }
+  const n = Math.hypot(jx, jz) || 1;
+  // camera looks north (-z), so the stick maps straight onto world x/z
+  const [x, y, z] = Wd.moveChar(p.x, p.y, p.z, jx / n * sp * dt, jz / n * sp * dt);
+  const moved = Math.hypot(x - p.x, z - p.z);
+  if (mag > 0.15 || p.dashT > 0) p.yaw = Math.atan2(jx, jz);
+  p.x = x; p.y = y; p.z = z; p.mv = moved / dt;
+}
+function stepAI(p, dt) {
+  const h = teamHouse(p.team);
+  if (!p.target || Math.hypot(p.target[0] - p.x, p.target[1] - p.z) < 0.3 || p.stuck > 1.2) {
+    const w = WANDER[Math.floor(Math.random() * WANDER.length)];
+    p.target = Wd.toWorld(h, w[0], w[1]); p.stuck = 0;
+  }
+  const dx = p.target[0] - p.x, dz = p.target[1] - p.z, l = Math.hypot(dx, dz);
+  const ox = p.x, oz = p.z;
+  moveActor(p, dx / l * 0.8, dz / l * 0.8, false, dt);
+  if (Math.hypot(p.x - ox, p.z - oz) < 0.4 * dt) p.stuck += dt; else p.stuck = 0;
+}
+
+// ---------- drawing characters (temporary block people)
+const SKIN = [0.9, 0.72, 0.58].map(S2L), PANTS = [0.12, 0.13, 0.18].map(S2L), HAIR = [0.03, 0.03, 0.03];
+function drawPerson(x, y, z, yaw, col, scale, phase, moving, hood, hair) {
+  const q = quatAxisAngle([0, 1, 0], yaw);
+  const sw = moving ? Math.sin(phase) : 0;
+  const at = (a, b, c) => { const r = qrotJS(q, [a * scale, b * scale, c * scale]); return [x + r[0], y + r[1], z + r[2]]; };
+  const B = (a, b, c, sx, sy, sz, cl) => R.pushBox(at(a, b, c), [sx * scale, sy * scale, sz * scale], q, cl);
+  B(-0.09, 0.4, sw * 0.12, 0.13, 0.8, 0.15, PANTS);
+  B(0.09, 0.4, -sw * 0.12, 0.13, 0.8, 0.15, PANTS);
+  B(0, 1.1, 0, 0.38, 0.62, 0.24, col);
+  B(-0.25, 1.1, -sw * 0.12, 0.1, 0.56, 0.12, col);
+  B(0.25, 1.1, sw * 0.12, 0.1, 0.56, 0.12, col);
+  B(0, 1.58, 0, 0.27, 0.28, 0.26, SKIN);
+  B(0, 1.73, -0.02, 0.29, 0.08, 0.28, hair || HAIR);
+  if (hood) B(0, 1.66, -0.1, 0.3, 0.2, 0.1, col);
+}
+function drawDog(x, y, z, yaw, col, phase) {
+  const q = quatAxisAngle([0, 1, 0], yaw);
+  const sw = Math.sin(phase);
+  const at = (a, b, c) => { const r = qrotJS(q, [a, b, c]); return [x + r[0], y + r[1], z + r[2]]; };
+  R.pushBox(at(0, 0.32, 0), [0.22, 0.2, 0.55], q, col);
+  R.pushBox(at(0, 0.42, 0.32), [0.18, 0.18, 0.2], q, col);
+  R.pushBox(at(0, 0.38, 0.44), [0.1, 0.08, 0.08], q, [0.02, 0.02, 0.02]);
+  for (const [lx, lz, ph] of [[-0.07, 0.18, 1], [0.07, 0.18, -1], [-0.07, -0.18, -1], [0.07, -0.18, 1]]) R.pushBox(at(lx, 0.12, lz + sw * 0.05 * ph), [0.06, 0.24, 0.06], q, col);
+  R.pushBox(at(0, 0.45, -0.32), [0.05, 0.05, 0.16], quatMul(q, quatAxisAngle([1, 0, 0], -0.6 + sw * 0.3)), col);
+}
+// family (same members in both houses); placeholder walking loops until the family system arrives
+const FAMILY = [
+  { kind: 'g', col: [0.52, 0.3, 0.56], path: [[11.7, 5.0], [11.7, 6.9]], speed: 0.45 },
+  { kind: 'k', col: [0.95, 0.5, 0.12], path: [[5.4, 1.0], [5.4, 3.0]], speed: 1.6 },
+  { kind: 'd', col: [0.55, 0.36, 0.2], path: [[1.0, 4.2], [3.6, 4.2]], speed: 1.8 },
+].map(c => ({ ...c, col: c.col.map(S2L), len: Math.hypot(c.path[1][0] - c.path[0][0], c.path[1][1] - c.path[0][1]) }));
+function drawFamily(t) {
+  for (const h of Wd.houses) for (const f of FAMILY) {
+    let d = (t * f.speed) % (f.len * 2); const back = d > f.len; if (back) d = 2 * f.len - d;
+    const u = d / f.len;
+    const lx = f.path[0][0] + (f.path[1][0] - f.path[0][0]) * u, lz = f.path[0][1] + (f.path[1][1] - f.path[0][1]) * u;
+    const [x, z] = Wd.toWorld(h, lx, lz);
+    const [a, b] = Wd.toWorld(h, f.path[0][0], f.path[0][1]), [c, e] = Wd.toWorld(h, f.path[1][0], f.path[1][1]);
+    let yaw = Math.atan2(c - a, e - b); if (back) yaw += Math.PI;
+    if (f.kind === 'd') drawDog(x, Wd.FLOOR, z, yaw, f.col, t * 12);
+    else drawPerson(x, Wd.FLOOR, z, yaw, f.col, f.kind === 'k' ? 0.68 : 0.92, t * f.speed * 6, true, false, f.kind === 'g' ? [0.75, 0.75, 0.75].map(S2L) : null);
+  }
+}
+
+// ---------- name tags
+const tagEls = new Map();
+function buildTags() {
+  $('tags').innerHTML = '';
+  tagEls.clear();
+  for (const r of roster) {
+    const el = document.createElement('div');
+    el.className = 'tag'; el.style.background = SLOT_CSS[r.slot];
+    el.textContent = r.id === myId ? '你' : r.name;
+    $('tags').appendChild(el); tagEls.set(r.id, el);
+  }
+}
+function updateTags() {
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  for (const r of roster) {
+    const p = players.get(r.id), el = tagEls.get(r.id); if (!p || !el) continue;
+    el.textContent = r.id === myId ? '你' : p.name;
+    const s = R.project([p.x, p.y + 2.05, p.z]);
+    if (!s) { el.style.display = 'none'; continue; }
+    el.style.display = 'block';
+    el.style.transform = `translate(${(s[0] * 0.5 + 0.5) * W}px, ${(0.5 - s[1] * 0.5) * H}px) translate(-50%,-100%)`;
+  }
+}
+
+// ---------- main loop
+let resScale = 0.6, lastT = performance.now(), frames = 0, fpsT = 0, sendT = 0, phase = 1, lightning = 0, nextLightning = 4;
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  frames++; fpsT += dt;
+  if (fpsT >= 1) {
+    const fps = frames / fpsT; frames = 0; fpsT = 0;
+    if (fps < 40) resScale = Math.max(0.25, resScale * (fps < 30 ? 0.8 : 0.9)); else if (fps > 52) resScale = Math.min(1, resScale * 1.06);
+    $('fps').textContent = `${fps.toFixed(0)} fps・${Math.round(resScale * 100)}%`;
+  }
+  if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
+  const ph = R.PHASES[phase];
+  nextLightning -= dt; if (nextLightning <= 0) { lightning = 1.2; nextLightning = 4 + Math.random() * 7; }
+  lightning = Math.max(0, lightning - dt * 5);
+
+  if (started) {
+    if (role === 'host') gameTime += dt;
+    else gameTime += dt;
+    stepMe(dt);
+    // remote / AI players
+    for (const [id, p] of players) {
+      if (id === myId) continue;
+      if (role === 'host' && p.ai) { stepAI(p, dt); continue; }
+      const k = Math.min(1, dt * 12);
+      p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; p.z += (p.tz - p.z) * k;
+      let dy = p.tyaw - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.yaw += dy * k;
+    }
+    sendT += dt;
+    if (sendT >= 0.05) {
+      sendT = 0;
+      if (role === 'host') broadcast({ t: 'snap', time: gameTime, ps: [...players.entries()].map(([id, p]) => [id, +p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3), +p.yaw.toFixed(3), +p.mv.toFixed(2)]) });
+      else if (hostConn && hostConn.open) hostConn.send({ t: 'st', x: me.x, y: me.y, z: me.z, yaw: me.yaw, mv: me.mv });
+    }
+    // camera follows you
+    const k = Math.min(1, dt * 6);
+    cam.tx += (me.x - cam.tx) * k; cam.tz += (me.z - cam.tz) * k; cam.ty += (me.y + 0.8 - cam.ty) * k;
+  }
+  const zf = Math.min(1, Math.max(0, (cam.dist - ZMIN) / (22 - ZMIN)));
+  cam.pitch = (46 + 12 * zf) * Math.PI / 180;
+
+  R.resize(canvas, resScale);
+  R.setCamera(canvas, cam);
+  R.clearBoxes();
+  for (const [id, p] of players) drawPerson(p.x, p.y, p.z, p.yaw, SLOT_COLOR[p.slot], 1, gameTime * 9 + p.slot, p.mv > 0.3, true);
+  drawFamily(gameTime);
+  R.flushEdits();
+  if (!NORENDER) R.draw({ ph, time: gameTime, lightning, waterCm: 0, cutaway: true, closeCut: cam.dist < 10, cutZ: cam.tz + 0.45, rainCx: cam.tx, rainCz: cam.tz, flash: null });
+  if (started) updateTags();
+  if (!STILL) requestAnimationFrame(frame);
+}
+const STILL = new URLSearchParams(location.search).has('still');
+const NORENDER = new URLSearchParams(location.search).has('norender');
+
+// debug hooks for automated tests
+window.dbg = { players, get roster() { return roster; }, get me() { return me; }, input, cam, frame: () => frame(performance.now()), canvas };
+
+(async () => {
+  try {
+    await R.initGPU(canvas);
+    Wd.buildWorld(0.1);
+    R.uploadWorld();
+    requestAnimationFrame(frame);
+  } catch (e) { showMsg(e.message); }
+})();
