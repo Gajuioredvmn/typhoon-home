@@ -24,11 +24,13 @@ function tickets(team, wind) {
 const marks = new Map(); export const safe = { l: 0, r: 0 };
 export function screenOf(p) { const q = G.project(p), c = $('c'); return q ? [(q[0] * .5 + .5) * c.clientWidth, (.5 - q[1] * .5) * c.clientHeight] : null; }
 function markers(team, t) {
-  const l = ticketView(team), box = $('marks'), W = innerWidth, H = innerHeight, seen = new Set();
+  const l = ticketView(team), box = $('marks'), W = innerWidth, H = innerHeight, seen = new Set(), tw = Math.min(6, l.length) * 46.5 + 14, tc = (safe.l + 190 + W - safe.r - 214) / 2;
   for (const k of l) {
     let p; if (k.type === 'win') { const w = L.WINDOWS[k.wi % L.WINDOWS.length], q = L.windowPose(w); p = [q.x, L.FLOOR + (w.t === 'win' ? 1.5 : 1.75), q.z]; } else if (k.type === 'door') { p = [13.1, 1.1, 16.0]; } else if (k.type === 'power') p = [GEN.x, 1.5, GEN.z]; else { const f = famPose(team, k.fam), [x, z] = V(f.x, f.z); p = [x, L.FLOOR + (k.fam === 'd' ? 1.35 : k.fam === 'k' ? 1.75 : 2.05), z]; }
     const s = screenOf(p); if (!s) continue; seen.add(k.id); let el = marks.get(k.id); if (!el) { el = document.createElement('div'); el.className = 'mk' + (k.type === 'win' ? ' w' : ''); el.style.setProperty('--c', KIND[k.type][2]); el.innerHTML = `<div><i class="rg"></i>${ico(k.type === 'win' ? 'board' : KIND[k.type][1])}</div>`; box.appendChild(el); marks.set(k.id, el); el._rg = el.querySelector('.rg'); }
-    const fc = cam.mode !== 'house'; let x = Math.max(30, Math.min(W - 30, s[0])); const y = Math.max(fc ? (Math.abs(s[0] - W / 2) < W * .28 ? 132 : 158) : k.type === 'win' ? 24 : 64, Math.min(H - (fc ? 30 : 8), s[1])), bx = W - safe.r - 118, hid = y > H - 214 && x > bx; if (hid) x = bx; el.classList.toggle('r', hid); el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; const r = k.left / k.dur, d = Math.round(r * 40); if (el._d !== d) { el._d = d; el._rg.style.setProperty('--p', (r * 360).toFixed(0) + 'deg'); el.classList.toggle('hot', r < .32); }
+    const fc = cam.mode !== 'house', bx = W - safe.r - 118; let x = Math.max(30, Math.min(W - 30, s[0])), y = Math.max(fc ? (Math.abs(s[0] - W / 2) < W * .28 ? 132 : 158) : k.type === 'win' ? 24 : 64, Math.min(H - (fc ? 30 : 8), s[1]));
+    const hid = y > H - 214 && x > bx, under = !fc && k.type === 'win' && y < 100 && Math.abs(x - tc) < tw; if (hid) x = bx; if (under) y = 104; el.classList.toggle('r', hid); el.classList.toggle('u', under);   // 被按鈕擋住就移到旁邊、被狀況單擋住就移到下面，用箭頭指回去
+    el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; const r = k.left / k.dur, d = Math.round(r * 40); if (el._d !== d) { el._d = d; el._rg.style.setProperty('--p', (r * 360).toFixed(0) + 'deg'); el.classList.toggle('hot', r < .32); }
   }
   for (const [id, el] of marks) if (!seen.has(id)) { el.remove(); marks.delete(id); } void t;
 }
