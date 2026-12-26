@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>畫面檢視</title><style>html,body{margin:0;background:#222}canvas{display:block;width:100vw;height:100vh}</style><canvas id="c"></canvas>
+<script type="module">
+import * as G from '../js/gfx.js'; import { LOOKS } from '../js/looks.js'; import { v3 } from '../js/mathx.js'; import * as Ac from '../js/actors.js'; import * as Ly from '../js/layout.js'; window.Ac = Ac; window.Ly = Ly;
+const c = document.getElementById('c'); window.G = G; window.LOOKS = LOOKS;
+try { await G.init(c); window.ready = 1; } catch (e) { window.ready = 'ERR ' + e.message; console.error(e); }
+// o: { look, cam, time, power, water, title, items:[[name,M,o]] }
+window.shot = async (o, q = .9) => { G.resize(c, o.scale || 1); G.setCamera(o.cam); G.begin(); const occ = []; if (o.js) new Function('G', 'Ac', 'Ly', 'occ', 't', o.js)(G, Ac, Ly, occ, o.time || 3); for (const [n, M, k] of o.items || []) G.put(n, M, k); for (const g of o.glow || []) G.addGlow(...g); const L = { ...LOOKS[o.look || 'sunset'], ...(o.over || {}) }, w = L.wind, wd = v3.norm([.9, 0, .35]);
+  const E = { time: o.time || 3, power: o.power !== false, water: o.water || 0, wind: [wd[0], wd[2], w], title: o.title, sky: o.sky, occ: o.occ || occ, spots: o.spots }; const t = performance.now(); G.render(L, E); const u = c.toDataURL('image/jpeg', q); await G.done(); return [u, Math.round(performance.now() - t)]; };
+</script>

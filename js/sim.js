@@ -1,390 +1,244 @@
-// 颱風天守家：物品、工作站、工序（房主手機負責判定，其他手機鏡像顯示）
-import * as Wd from './world.js';
+// 颱風天守家：物品、工作站、工序、狀況單（房主手機負責判定，其他手機照著顯示）
+import * as L from './layout.js';
+import * as Gd from './ground.js';
 
-const L = c => c.map(Wd.S2L);
 export const ITEM = {
-  plank:  { name: '木板', size: [0.16, 0.05, 1.2], col: L([0.62, 0.45, 0.27]) },
-  board:  { name: '鋸好的木板', size: [0.34, 0.1, 0.72], col: L([0.72, 0.54, 0.33]) },
-  bag:    { name: '沙包', size: [0.42, 0.2, 0.3], col: L([0.74, 0.66, 0.47]), heavy: true },
-  fuel:   { name: '油桶', size: [0.24, 0.34, 0.16], col: L([0.72, 0.1, 0.08]), heavy: true },
-  kettle: { name: '水壺', size: [0.22, 0.2, 0.22], col: L([0.78, 0.8, 0.82]) },
-  cup:    { name: '泡麵', size: [0.12, 0.12, 0.12], col: L([0.95, 0.82, 0.32]) },
-  noodle: { name: '泡好的泡麵', size: [0.13, 0.14, 0.13], col: L([0.96, 0.56, 0.2]) },
-  kit:    { name: '急救箱', size: [0.32, 0.14, 0.22], col: L([0.95, 0.95, 0.95]) },
+  plank: { name: '木板', r: .3 }, board: { name: '鋸好的木板', r: .36 }, bag: { name: '沙包', heavy: true, r: .3 }, fuel: { name: '油桶', heavy: true, r: .24 },
+  kettle: { name: '水壺', r: .24 }, cup: { name: '泡麵', r: .17 }, noodle: { name: '泡好的泡麵', r: .17 }, kit: { name: '急救箱', r: .28 },
 };
 export const TYPES = Object.keys(ITEM);
+export const FAMILY = L.FAMILY.map(f => ({ ...f, len: Math.hypot(f.path[1][0] - f.path[0][0], f.path[1][1] - f.path[0][1]) }));
+export const famR = { g: .36, k: .3, d: .42 };
+const NW = L.WINDOWS.length, F = L.FLOOR;
 
-// stations, house-local coords (lx along the street, lz inward from the front wall)
-const F = Wd.FLOOR, G = Wd.GROUND;
-const ST_DEF = [
-  { k: 'planks', name: '木板堆', lx: 27.45, lz: 4.4, y: F + 0.35, kind: 'dispenser', gives: 'plank', stock: 10 },
-  { k: 'bench', name: '工作台', lx: 26.4, lz: 6.6, y: F + 0.82, kind: 'bench' },
-  { k: 'stove', name: '瓦斯爐', lx: 3.6, lz: 14.5, y: F + 0.93, kind: 'stove' },
-  { k: 'sink', name: '水槽', lx: 1.0, lz: 14.45, y: F + 0.86, kind: 'sink' },
-  { k: 'cups', name: '泡麵', lx: 2.8, lz: 14.45, y: F + 0.87, kind: 'dispenser', gives: 'cup', stock: 8 },
-  { k: 'gen', name: '發電機', lx: 29.25, lz: 3.3, y: G + 0.56, kind: 'gen', outdoor: true },
-  { k: 'sand', name: '沙堆', lx: -1.8, lz: 7.5, y: G + 0.3, kind: 'sand', outdoor: true, r: 1.6 },
-  { k: 'door', name: '大門', lx: 12.3, lz: -0.9, y: G, kind: 'door', outdoor: true },
-];
+export const S = { items: new Map(), nextId: 1, st: [], houses: [], win: [], fam: [], time: 0, clock: 0, tickets: [[], []], over: null, nextEv: 30, evN: 0 };
 
-// family members (same in both houses); placeholder walking loops until the family system arrives
-export const FAMILY = [
-  { key: 'g', name: '阿嬤', path: [[10.5, 4.2], [14.0, 4.2]], speed: 0.45 },
-  { key: 'k', name: '小孩', path: [[9.0, 9.2], [16.0, 9.2]], speed: 1.6 },
-  { key: 'd', name: '狗', path: [[1.5, 9.0], [5.5, 9.0]], speed: 1.8 },
-].map(f => ({ ...f, len: Math.hypot(f.path[1][0] - f.path[0][0], f.path[1][1] - f.path[0][1]) }));
-export function familyPose(h, f, t) {
-  let d = (t * f.speed) % (f.len * 2); const back = d > f.len; if (back) d = 2 * f.len - d;
-  const u = d / f.len;
-  const [x, z] = Wd.toWorld(h, f.path[0][0] + (f.path[1][0] - f.path[0][0]) * u, f.path[0][1] + (f.path[1][1] - f.path[0][1]) * u);
-  const [a, b] = Wd.toWorld(h, ...f.path[0]), [c, e] = Wd.toWorld(h, ...f.path[1]);
-  let yaw = Math.atan2(c - a, e - b); if (back) yaw += Math.PI;
-  return { x, z, yaw };
-}
-
-export const S = { items: new Map(), nextId: 1, st: [], houses: [], time: 0, clock: 0, tickets: [[], []], over: null, nextEv: 30, evN: 0 };
-
-// ---------- typhoon timeline (seconds). One game hour = one real minute, starting at 18:00.
+// ---------- 颱風時間軸（秒）。遊戲 1 小時 = 真實 1 分鐘，18:00 開始
 export const TIMELINE = [
-  { key: 'prep', name: '外圍環流：快準備', until: 150, look: 0 },
-  { key: 'storm1', name: '暴風圈', until: 390, look: 2 },
-  { key: 'eye', name: '颱風眼：趁現在出門', until: 420, look: 1 },
-  { key: 'storm2', name: '後半暴風圈：風向反轉', until: 660, look: 2 },
-  { key: 'sw', name: '西南氣流：水越淹越高', until: 1e9, look: 2 },
+  { key: 'prep', name: '外圍環流', sub: '快準備', until: 150 },
+  { key: 'storm1', name: '暴風圈', sub: '風雨最強', until: 390 },
+  { key: 'eye', name: '颱風眼', sub: '趁現在出門', until: 420 },
+  { key: 'storm2', name: '後半暴風圈', sub: '風向反轉', until: 660 },
+  { key: 'sw', name: '西南氣流', sub: '水越淹越高', until: 1e9 },
 ];
 export function phaseAt(t) { return TIMELINE.find(p => t < p.until); }
 export function clockText(t) { const m = 18 * 60 + Math.floor(t); return String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
-const TICKET_TXT = { win: '窗戶快破了', door: '水淹到門口', power: '停電了', hunger: '肚子餓了', hurt: '受傷了', scared: '被雷嚇哭了' };
-const TICKET_FIX = { win: '鋸木板釘窗', door: '堆沙包', power: '加油啟動發電機', hunger: '泡麵端過去', hurt: '拿急救箱包紮', scared: '空手過去安撫' };
-const TICKET_HP = { win: 10, door: 15, power: 8, hunger: 8, hurt: 10, scared: 5 };
+const TK = {
+  win: { txt: '窗', fix: '鋸木板釘窗', hp: 10 }, door: { txt: '水淹到門口', fix: '堆沙包', hp: 15 }, power: { txt: '停電了', fix: '加油發電', hp: 8 },
+  hunger: { txt: '肚子餓', fix: '端泡麵', hp: 8 }, hurt: { txt: '受傷了', fix: '拿急救箱', hp: 10 }, scared: { txt: '嚇哭了', fix: '空手安撫', hp: 5 },
+};
+export const rand = seed => { let t = seed >>> 0; return () => { t = (t + 0x6D2B79F5) >>> 0; let x = Math.imul(t ^ (t >>> 15), t | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; };
 
 export function initSim() {
-  S.items.clear(); S.nextId = 1; S.st = []; S.houses = [];
-  S.clock = 0; S.tickets = [[], []]; S.over = null; S.nextEv = 25; S.evN = 0; S.rng = Wd.rand(9157);
-  for (const h of Wd.houses) {
+  Object.assign(S, { nextId: 1, st: [], houses: [], win: [], fam: [], time: 0, clock: 0, tickets: [[], []], over: null, nextEv: 25, evN: 0, rng: rand(9157) }); S.items.clear();
+  for (let t = 0; t < 2; t++) {
     S.houses.push({ bags: 0, genFuel: 0, genOn: false, power: true, hp: 100, fed: {}, bandaged: {}, comforted: {}, out: false });
-    for (const d of ST_DEF) {
-      const [x, z] = Wd.toWorld(h, d.lx, d.lz);
-      S.st.push({ ...d, h: h.id, x, z, stockLeft: d.stock || 0 });
-    }
-    const add = (type, lx, lz, y, on) => { const [x, z] = Wd.toWorld(h, lx, lz); newItem(type, x, y, z, on ? stKey(h.id, on) : null); };
-    add('kettle', 3.6, 14.5, F + 0.93, 'stove');
-    add('kit', 12.5, 11.0, F + 0.78);
-    add('fuel', 29.0, 4.3, G);
-    add('fuel', 29.4, 4.3, G);
+    for (const d of L.STATIONS) { const [x, z] = L.toWorld(t, d.x, d.z); S.st.push({ ...d, h: t, x, z, spots: d.spots && d.spots.map(s => L.toWorld(t, ...s)), stockLeft: d.stock || 0 }); }
+    for (const w of L.WINDOWS) S.win.push({ team: t, w: w.w, room: w.room, boarded: false, broken: false });
+    S.fam.push(Object.fromEntries(FAMILY.map((f, i) => [f.key, { d: f.len * (.2 + i * .25), dir: 1, mood: 0, moodT: 0, sp: 0 }])));
+    for (const i0 of L.ITEM_SPOTS) { let i = i0; if (i.y > .5 && !i.on && Gd.slots.length) { const s = Gd.slots.slice().sort((a, b) => Math.hypot(a[0] - i0.x, a[2] - i0.z) - Math.hypot(b[0] - i0.x, b[2] - i0.z))[0]; i = { ...i0, x: s[0], y: s[1], z: s[2] }; } const [x, z] = L.toWorld(t, i.x, i.z), it = newItem(i.type, x, i.y, z, i.on ? key(t, i.on) : null); it.yaw = t ? Math.PI : 0; it.up = i.y > .5; }
   }
 }
-const stKey = (h, k) => h + ':' + k;
-export function station(h, k) { return S.st.find(s => s.h === h && s.k === k); }
-function newItem(type, x, y, z, on) {
-  const it = { id: S.nextId++, type, x, y, z, yaw: 0, holder: null, on, water: 0, heat: 0, vx: 0, vy: 0, vz: 0, flying: false, thrower: null, flyT: 0 };
-  S.items.set(it.id, it);
-  return it;
-}
-function itemOn(h, k) { const key = stKey(h, k); for (const it of S.items.values()) if (it.on === key) return it; return null; }
+const key = (t, k) => t + ':' + k;
+export const station = (t, k) => S.st.find(s => s.h === t && s.k === k);
+function newItem(type, x, y, z, on) { const it = { id: S.nextId++, type, x, y, z, yaw: 0, holder: null, on, up: false, water: 0, heat: 0, vx: 0, vy: 0, vz: 0, flying: false, thrower: null, flyT: 0 }; S.items.set(it.id, it); return it; }
+export function itemOn(t, k) { const q = key(t, k); for (const it of S.items.values()) if (it.on === q) return it; return null; }
+export const indoors = Gd.indoors;
 
-// is a point inside one of the houses (throwing only works indoors)
-export function indoors(x, z) {
-  for (const h of Wd.houses) {
-    const a = Wd.toWorld(h, 0.2, 0.2), b = Wd.toWorld(h, Wd.HW - 0.2, Wd.HD - 0.2);
-    if (x > Math.min(a[0], b[0]) && x < Math.max(a[0], b[0]) && z > Math.min(a[1], b[1]) && z < Math.max(a[1], b[1])) return true;
+// ---------- 家人：沿路線走動；有狀況時停下來等人（正面朝鏡頭）
+export function famPose(t, k) {
+  const f = FAMILY.find(q => q.key === k), s = S.fam[t][k], u = s.d / f.len, a = f.path[0], b = f.path[1], [x, z] = L.toWorld(t, a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u);
+  let yaw = s.mood || s.sp < .05 ? 0 : Math.atan2(b[0] - a[0], b[1] - a[1]) + (s.dir < 0 ? Math.PI : 0); if (t) yaw += Math.PI; return { x, z, yaw, sp: s.sp, mood: s.mood, dist: s.d };
+}
+const MOOD = { hunger: 1, hurt: 2, scared: 3 };
+function tickFamily(dt, people) {
+  for (let t = 0; t < 2; t++) for (const f of FAMILY) {
+    const s = S.fam[t][f.key], tk = S.tickets[t].find(q => q.fam === f.key); s.moodT = Math.max(0, s.moodT - dt); s.mood = tk ? MOOD[tk.type] : s.moodT > 0 ? 4 : 0;
+    const cared = people.some(p => p.use && p.use.fam === f.key && p.team === t), p0 = famPose(t, f.key), ax = p0.x + Math.sin(p0.yaw) * .5, az = p0.z + Math.cos(p0.yaw) * .5, block = people.some(p => Math.hypot(p.x - ax, p.z - az) < .75);
+    if (s.mood || cared || (block && !s.wait)) { s.sp = 0; if (block && !s.mood) { s.waitT = (s.waitT || 0) + dt; if (s.waitT > 1.4) { s.dir *= -1; s.waitT = 0; } } continue; } s.waitT = 0;
+    s.sp = f.speed; s.d += s.dir * f.speed * dt; if (s.d > f.len) { s.d = f.len; s.dir = -1; } if (s.d < 0) { s.d = 0; s.dir = 1; }
   }
-  return false;
-}
-function fwd(p) { return [Math.sin(p.yaw), Math.cos(p.yaw)]; }
-function near(p, x, z, r) { return Math.hypot(p.x - x, p.z - z) <= r; }
-function facing(p, x, z) { const f = fwd(p), dx = x - p.x, dz = z - p.z, l = Math.hypot(dx, dz) || 1; return (f[0] * dx + f[1] * dz) / l; }
-function score(p, x, z) { return Math.hypot(p.x - x, p.z - z) - facing(p, x, z) * 0.5; }
-
-function windowSpots(team) {
-  const out = [];
-  Wd.windows.forEach((w, i) => {
-    if (w.house !== team || w.boarded) return;
-    const h = Wd.houses[w.house];
-    const am = (w.a0 + w.a1) / 2;
-    const m = w.wall === 'front' ? [am, 0.6] : w.wall === 'back' ? [am, Wd.HD - 0.6] : w.wall === 'left' ? [0.6, am] : [Wd.HW - 0.6, am];
-    const [x, z] = Wd.toWorld(h, m[0], m[1]);
-    out.push({ i, x, z });
-  });
-  return out;
-}
-function familyNear(p, team) {
-  const h = Wd.houses[team];
-  let best = null, bs = 1e9;
-  for (const f of FAMILY) {
-    const q = familyPose(h, f, S.time);
-    if (!near(p, q.x, q.z, 1.1)) continue;
-    const s = score(p, q.x, q.z); if (s < bs) { bs = s; best = f; }
-  }
-  return best;
 }
 
-// --- what "使用" would do right now (also used for the button label on every phone)
+const fwd = p => [Math.sin(p.yaw), Math.cos(p.yaw)], near = (p, x, z, r) => Math.hypot(p.x - x, p.z - z) <= r;
+const facing = (p, x, z) => { const f = fwd(p), dx = x - p.x, dz = z - p.z, l = Math.hypot(dx, dz) || 1; return (f[0] * dx + f[1] * dz) / l; }, score = (p, x, z) => Math.hypot(p.x - x, p.z - z) - facing(p, x, z) * .5;
+export function windowSpot(gi) { const w = L.WINDOWS[gi % NW], t = Math.floor(gi / NW), q = L.windowPose(w); return { pos: L.toWorld(t, q.x + q.nx * .2, q.z + q.nz * .2), stand: L.toWorld(t, q.x + q.nx * .82, q.z + q.nz * .82) }; }
+function windowSpots(t) { const o = []; for (let i = 0; i < NW; i++) { const gi = i + t * NW; if (S.win[gi].boarded) continue; const w = windowSpot(gi); o.push({ i: gi, x: w.stand[0], z: w.stand[1], fx: w.pos[0], fz: w.pos[1] }); } return o; }
+function familyNear(p, t) { let b = null, bs = 1e9; for (const f of FAMILY) { const q = famPose(t, f.key); if (!near(p, q.x, q.z, 1.35)) continue; const s = score(p, q.x, q.z); if (s < bs) { bs = s; b = f; } } return b; }
+// 工作時站哪裡、面向哪裡
+function pose(p, t) {
+  let fx = t.fx ?? t.x, fz = t.fz ?? t.z, s; const tm = p.team, side = tm ? -1 : 1;
+  if (t.act === 'bag') { const b = L.bagSpot(S.houses[tm].bags);[fx, fz] = L.toWorld(tm, b.x, b.z); s = L.toWorld(tm, b.x - .66, 16.74); }
+  else if (t.spots) { s = t.spots.slice().sort((a, b) => Math.hypot(p.x - a[0], p.z - a[1]) - Math.hypot(p.x - b[0], p.z - b[1]))[0]; if (t.act === 'brew') { fx += .28 * side; fz -= .1 * side; } }
+  else if (t.fam) { const r = .88 + famR[t.fam], q = p.x < t.x ? -1 : 1; s = [[t.x + q * r, t.z], [t.x - q * r, t.z]].find(c => Gd.clear(...c)); if (!s) { const dx = p.x - t.x, dz = p.z - t.z, l = Math.hypot(dx, dz) || 1; s = [t.x + dx / l * r, t.z + dz / l * r]; } }   // 站在家人旁邊，鏡頭兩個人都看得到
+  else if (t.act === 'board') { s = [t.x, t.z]; if (!Gd.clear(...s)) s = Gd.standSpot(fx, fz, ...s); }
+  else s = Gd.standSpot(fx, fz, p.x, p.z);
+  return { ...t, stand: s, fx, fz };
+}
+
+// ---------- 「使用」現在會做什麼（按鈕上的字也是看這裡）
 export function useTarget(p) {
-  const it = p.hold ? S.items.get(p.hold) : null;
-  const team = p.team;
-  const sts = S.st.filter(s => s.h === team && near(p, s.x, s.z, s.r || 1.2));
-  const pick = arr => arr.sort((a, b) => score(p, a.x, a.z) - score(p, b.x, b.z))[0];
+  const it = p.hold ? S.items.get(p.hold) : null, t = p.team, H = S.houses[t], sts = S.st.filter(s => s.h === t && near(p, s.x, s.z, s.r || 1.25)), pick = a => a.sort((x, y) => score(p, x.x, x.z) - score(p, y.x, y.z))[0], K = k => sts.find(s => s.kind === k);
   if (!it) {
-    const c = [];
-    for (const s of sts) {
-      if (s.kind === 'bench') { const on = itemOn(team, 'bench'); if (on && on.type === 'plank') c.push({ ...s, act: 'saw', need: 2.0, label: '鋸木板' }); }
+    const c = []; for (const s of sts) {
+      if (s.kind === 'bench') { const on = itemOn(t, 'bench'); if (on && on.type === 'plank') c.push({ ...s, act: 'saw', need: 2, label: '鋸木板' }); }
       if (s.kind === 'sand') c.push({ ...s, act: 'fill', need: 1.5, label: '裝沙包' });
-      if (s.kind === 'gen' && S.houses[team].genFuel > 0 && !S.houses[team].genOn) c.push({ ...s, act: 'start', need: 1.0, label: '拉繩啟動發電機' });
+      if (s.kind === 'gen' && H.genFuel > 0 && !H.genOn) c.push({ ...s, act: 'start', need: 1.2, label: '拉繩啟動' });
     }
-    const best = pick(c);
-    if (best) return best;
-    const f = familyNear(p, team);
-    if (f) { const q = familyPose(Wd.houses[team], f, S.time); return { x: q.x, z: q.z, fam: f.key, famName: f.name, act: 'comfort', need: 1.2, label: '安撫' + f.name }; }
+    const b = pick(c); if (b) return pose(p, b);
+    const f = familyNear(p, t); if (f) { const q = famPose(t, f.key); return pose(p, { x: q.x, z: q.z, fam: f.key, famName: f.name, act: 'comfort', need: 1.2, label: '安撫' + f.name }); }
     return null;
   }
-  if (it.type === 'kettle') { const s = sts.find(s => s.kind === 'sink'); if (s && it.water < 3) return { ...s, act: 'water', need: 1.0, label: '裝水' }; }
-  if (it.type === 'cup') {
-    const s = sts.find(s => s.kind === 'stove'); const k = itemOn(team, 'stove');
-    if (s && k && k.type === 'kettle' && k.heat >= 1 && k.water > 0) return { ...s, act: 'brew', need: 0.8, label: '沖泡麵' };
-  }
-  if (it.type === 'board') { const w = windowSpots(team).filter(w => near(p, w.x, w.z, 1.0)); const t = pick(w); if (t) return { ...t, act: 'board', need: 2.5, label: '釘上窗戶' }; }
-  if (it.type === 'bag') { const s = sts.find(s => s.kind === 'door'); if (s && S.houses[team].bags < Wd.DOOR_BAGS) return { ...s, act: 'bag', need: 0.8, label: '堆在門口' }; }
-  if (it.type === 'fuel') { const s = sts.find(s => s.kind === 'gen'); if (s && S.houses[team].genFuel < 60) return { ...s, act: 'refuel', need: 1.5, label: '加油' }; }
-  if (it.type === 'noodle' || it.type === 'kit') {
-    const f = familyNear(p, team);
-    if (f) { const q = familyPose(Wd.houses[team], f, S.time); return { x: q.x, z: q.z, fam: f.key, famName: f.name, act: it.type === 'noodle' ? 'feed' : 'bandage', need: it.type === 'noodle' ? 0.5 : 2.0, label: (it.type === 'noodle' ? '端給' : '幫忙包紮：') + f.name }; }
-  }
+  if (it.type === 'kettle') { const s = K('sink'); if (s && it.water < 3) return pose(p, { ...s, act: 'water', need: 1, label: '裝水' }); }
+  if (it.type === 'cup') { const s = K('stove'), k = itemOn(t, 'stove'); if (s && k && k.type === 'kettle' && k.heat >= 1 && k.water > 0) return pose(p, { ...s, act: 'brew', need: 1, label: '沖泡麵' }); }
+  if (it.type === 'board') { const w = pick(windowSpots(t).filter(w => near(p, w.x, w.z, 1.05))); if (w) return pose(p, { ...w, act: 'board', need: 2.5, label: '釘上窗戶' }); }
+  if (it.type === 'bag') { const s = K('door'); if (s && H.bags < L.DOOR_BAGS) return pose(p, { ...s, act: 'bag', need: .8, label: '堆在門口' }); }
+  if (it.type === 'fuel') { const s = K('gen'); if (s && H.genFuel < 60) return pose(p, { ...s, act: 'refuel', need: 1.5, label: '加油' }); }
+  if (it.type === 'noodle' || it.type === 'kit') { const f = familyNear(p, t); if (f) { const q = famPose(t, f.key), n = it.type === 'noodle'; return pose(p, { x: q.x, z: q.z, fam: f.key, famName: f.name, act: n ? 'feed' : 'bandage', need: n ? .7 : 2, label: (n ? '端給' : '包紮') + f.name }); } }
   return null;
 }
-
-// --- what "拿／放" would do right now
+// ---------- 「拿／放」現在會做什麼
 export function grabTarget(p) {
-  const team = p.team;
+  const t = p.team;
   if (p.hold) {
-    const it = S.items.get(p.hold);
-    const sts = S.st.filter(s => s.h === team && near(p, s.x, s.z, 1.2));
-    const bench = sts.find(s => s.kind === 'bench'), stove = sts.find(s => s.kind === 'stove');
-    if (it.type === 'plank' && bench && !itemOn(team, 'bench')) return { kind: 'place', st: bench, label: '放上工作台' };
-    if (it.type === 'kettle' && stove && !itemOn(team, 'stove')) return { kind: 'place', st: stove, label: '放上瓦斯爐' };
-    return { kind: 'drop', label: (surfaceInFront(p).raised ? '放到檯面上：' : '放下') + ITEM[it.type].name };
+    const it = S.items.get(p.hold), sts = S.st.filter(s => s.h === t && near(p, s.x, s.z, s.r || 1.25)), b = sts.find(s => s.kind === 'bench'), v = sts.find(s => s.kind === 'stove');
+    if (it.type === 'plank' && b && !itemOn(t, 'bench')) return { kind: 'place', st: b, x: b.x, y: b.y, z: b.z, label: '放上工作台' };
+    if (it.type === 'kettle' && v && !itemOn(t, 'stove')) return { kind: 'place', st: v, x: v.x, y: v.y, z: v.z, label: '放上瓦斯爐' };
+    const s = dropSpot(p, it); return { kind: 'drop', ...s, label: s.up ? '放到桌上' : '放下' };
   }
-  let best = null, bs = 1e9;
-  for (const it of S.items.values()) {
-    if (it.holder || it.flying) continue;
-    if (!near(p, it.x, it.z, 1.0)) continue;
-    const s = score(p, it.x, it.z); if (s < bs) { bs = s; best = it; }
-  }
-  if (best) return { kind: 'pick', it: best, label: '拿起' + ITEM[best.type].name };
-  for (const s of S.st) {
-    if (s.h !== team || s.kind !== 'dispenser' || !near(p, s.x, s.z, 1.1)) continue;
-    if (s.stockLeft <= 0) return { kind: 'none', label: s.name + '用完了' };
-    return { kind: 'take', st: s, label: '拿' + ITEM[s.gives].name + `（剩 ${s.stockLeft}）` };
-  }
+  let b = null, bs = 1e9; for (const it of S.items.values()) { if (it.holder || it.flying || !near(p, it.x, it.z, it.up || it.on ? 1.5 : 1.25)) continue; if (Math.hypot(p.x - it.x, p.z - it.z) > .7 && facing(p, it.x, it.z) < .3) continue; const s = score(p, it.x, it.z); if (s < bs) { bs = s; b = it; } }
+  if (b) return { kind: 'pick', it: b, x: b.x, y: b.y, z: b.z, label: '拿' + ITEM[b.type].name };
+  for (const s of S.st) { if (s.h !== t || s.kind !== 'dispenser' || !near(p, s.x, s.z, s.r || 1.25)) continue; return s.stockLeft <= 0 ? { kind: 'none', x: s.x, y: s.y, z: s.z, label: s.name + '用完了' } : { kind: 'take', st: s, x: s.x, y: s.y, z: s.z, label: '拿' + ITEM[s.gives].name, left: s.stockLeft }; }
   return null;
 }
+// 放下時放哪裡：面前有桌子的空位就放上去，不然放在腳前的地上
+const slotFree = (x, z) => { for (const q of S.items.values()) if (!q.holder && q.up && Math.hypot(q.x - x, q.z - z) < .45) return false; return true; };
+function dropSpot(p, it) {
+  const f = fwd(p); let b = null, bs = 1e9; for (const s of Gd.slots) for (let t = 0; t < 2; t++) { const [x, z] = L.toWorld(t, s[0], s[2]), d = Math.hypot(p.x - x, p.z - z); if (d > 1.4 || !slotFree(x, z)) continue; const c = facing(p, x, z); if (c < .5) continue; const q = d - c * .6; if (q < bs) { bs = q; b = { x, y: s[1], z, up: true, yaw: t ? Math.PI : 0 }; } } if (b) return b;
+  const r = ITEM[it.type].r; for (const d of [.72, .6, .48, .36]) { const x = p.x + f[0] * d, z = p.z + f[1] * d; if (Gd.near(x, z) > r) return { x, y: Gd.groundAt(x, z), z, up: false, yaw: p.yaw }; }
+  let x = p.x + f[0] * .4, z = p.z + f[1] * .4; for (let n = 0; n < 24 && Gd.near(x, z) < r; n++) { const e = .08, gx = Gd.near(x + e, z) - Gd.near(x - e, z), gz = Gd.near(x, z + e) - Gd.near(x, z - e), l = Math.hypot(gx, gz) || 1; x += gx / l * .05; z += gz / l * .05; } return { x, y: Gd.groundAt(x, z), z, up: false, yaw: p.yaw };
+}
 
-// ---------- host-side actions. tell(pid, msg) shows a short message on that player's phone; ev(e) broadcasts a world edit
+// ---------- 房主端的動作。tell(文字) 只給那個玩家看；ev(e) 廣播給大家
 export function doGrab(p, tell) {
-  const g = grabTarget(p);
-  if (!g) return;
+  const g = grabTarget(p); if (!g || p.use) return;
   if (g.kind === 'none') { tell(g.label); return; }
-  if (g.kind === 'pick') { g.it.holder = p.id; g.it.on = null; p.hold = g.it.id; return; }
+  if (g.kind === 'pick') { if (g.it.holder) return; g.it.holder = p.id; g.it.on = null; g.it.up = false; p.hold = g.it.id; return; }
   if (g.kind === 'take') { g.st.stockLeft--; const it = newItem(g.st.gives, p.x, p.y, p.z, null); it.holder = p.id; p.hold = it.id; return; }
-  const it = S.items.get(p.hold);
-  if (g.kind === 'place') { it.holder = null; it.on = stKey(team(p), g.st.k); it.x = g.st.x; it.y = g.st.y; it.z = g.st.z; it.yaw = 0; p.hold = null; return; }
-  const sp = surfaceInFront(p);
-  it.holder = null; it.x = sp.x; it.z = sp.z; it.y = sp.y; it.yaw = p.yaw; p.hold = null;
+  const it = S.items.get(p.hold); it.holder = null; p.hold = null;
+  if (g.kind === 'place') { it.on = key(p.team, g.st.k); it.up = true; it.yaw = p.team ? Math.PI : 0; } else { it.up = g.up; it.yaw = g.yaw; } it.x = g.x; it.y = g.y; it.z = g.z;
 }
-// where a dropped item ends up: on top of a table/counter/bed/cabinet in front of you, otherwise on the floor
-function solidAt(x, y, z) {
-  const m = Wd.vget(Math.floor(x / Wd.vs), Math.floor(y / Wd.vs), Math.floor(z / Wd.vs));
-  const fl = m ? Wd.PAL[m][3] % 16 : 0;
-  return m && fl !== 4 && fl !== 5;
-}
-function topBelow(x, z, maxY) {
-  for (let y = maxY; y > 0; y -= Wd.vs) if (solidAt(x, y, z)) return Math.floor(y / Wd.vs + 1) * Wd.vs;
-  return 0;
-}
-export function surfaceInFront(p) {
-  const f = fwd(p);
-  for (const d of [0.55, 0.4, 0.25]) {
-    const x = p.x + f[0] * d, z = p.z + f[1] * d;
-    const top = topBelow(x, z, p.y + 1.3);
-    // a wall or something too tall right in front: try closer
-    if (solidAt(x, p.y + 1.35, z)) continue;
-    if (top > p.y + 0.15 && top <= p.y + 1.3) return { x, y: top, z, raised: true };
-    return { x, y: Math.max(top, Wd.groundAt(x, z, p.y + 0.3)), z, raised: false };
-  }
-  return { x: p.x, y: p.y, z: p.z, raised: false };
-}
-const team = p => p.team;
 export function doThrow(p, tell) {
-  if (!p.hold) return;
-  const it = S.items.get(p.hold);
-  if (ITEM[it.type].heavy) { tell(ITEM[it.type].name + '太重了，丟不動，只能扛'); return; }
-  if (!indoors(p.x, p.z)) { tell('外面風太大，丟不出去'); return; }
-  const f = fwd(p);
-  it.holder = null; p.hold = null;
-  it.x = p.x + f[0] * 0.4; it.y = p.y + 1.1; it.z = p.z + f[1] * 0.4; it.yaw = p.yaw;
-  it.vx = f[0] * 6; it.vy = 2.2; it.vz = f[1] * 6; it.flying = true; it.thrower = p.id; it.flyT = 0;
+  if (!p.hold || p.use) return; const it = S.items.get(p.hold);
+  if (ITEM[it.type].heavy) { tell(ITEM[it.type].name + '太重，丟不動'); return; } if (!indoors(p.x, p.z)) { tell('外面風太大，丟不出去'); return; }
+  const f = fwd(p); it.holder = null; p.hold = null; it.up = false; Object.assign(it, { x: p.x + f[0] * .5, y: p.y + 1.0, z: p.z + f[1] * .5, yaw: p.yaw, vx: f[0] * 6.4, vy: 2.6, vz: f[1] * 6.4, flying: true, thrower: p.id, flyT: 0 });
 }
-// hold-to-use: called every host tick while the button is held
 export function useTick(p, dt, tell, ev) {
   if (!p.useHeld) { p.use = null; return; }
-  if (!p.use) {
-    const t = useTarget(p);
-    if (!t) { p.useHeld = false; tell('這裡沒有可以做的事'); return; }
-    p.use = { ...t, t: 0, holdId: p.hold };
-  }
-  const u = p.use;
-  if (!near(p, u.x, u.z, (u.r || 1.2) + 0.3) || p.hold !== u.holdId) { p.use = null; p.useHeld = false; return; }
-  u.t += dt;
-  if (u.t < u.need) return;
-  finishUse(p, u, tell, ev);
-  p.use = null; p.useHeld = false;
+  if (!p.use) { const t = useTarget(p); if (!t) { p.useHeld = false; tell('這裡沒有可以做的事'); return; } p.use = { ...t, t: 0, holdId: p.hold }; }
+  const u = p.use; if (!near(p, u.x, u.z, (u.r || 1.35) + .5) || p.hold !== u.holdId) { p.use = null; p.useHeld = false; return; }
+  u.t += dt; if (u.t < u.need) return; finish(p, u, tell, ev); p.use = null; p.useHeld = false;
 }
-function finishUse(p, u, tell, ev) {
-  const tm = p.team, H = S.houses[tm];
-  const it = p.hold ? S.items.get(p.hold) : null;
-  const consume = () => { S.items.delete(p.hold); p.hold = null; };
+function finish(p, u, tell, ev) {
+  const t = p.team, H = S.houses[t], it = p.hold ? S.items.get(p.hold) : null, eat = () => { S.items.delete(p.hold); p.hold = null; }, glad = () => { const f = S.fam[t][u.fam]; f.moodT = 2.2; };
   switch (u.act) {
-    case 'saw': { const pl = itemOn(tm, 'bench'); if (pl) { pl.type = 'board'; } tell('鋸好了，拿去釘窗戶'); break; }
+    case 'saw': { const q = itemOn(t, 'bench'); if (q) q.type = 'board'; break; }
     case 'fill': { const b = newItem('bag', p.x, p.y, p.z, null); b.holder = p.id; p.hold = b.id; break; }
-    case 'start': H.genOn = true; tell('發電機啟動了'); break;
-    case 'water': it.water = 3; it.heat = 0; tell('水裝好了，放上瓦斯爐燒開'); break;
-    case 'brew': { const k = itemOn(tm, 'stove'); k.water--; it.type = 'noodle'; tell('泡好了，端給家人'); break; }
-    case 'board': ev({ e: 'board', wi: u.i }); consume(); break;
-    case 'bag': ev({ e: 'bag', h: tm, n: H.bags }); H.bags++; consume(); break;
-    case 'refuel': H.genFuel = 100; consume(); tell('加滿油了'); break;
-    case 'feed': H.fed[u.fam] = S.time; consume(); tell(u.famName + '吃飽了'); break;
-    case 'bandage': H.bandaged[u.fam] = S.time; tell(u.famName + '包紮好了'); break;
-    case 'comfort': H.comforted[u.fam] = S.time; tell(u.famName + '不怕了'); break;
+    case 'start': H.genOn = true; break;
+    case 'water': it.water = 3; it.heat = 0; break;
+    case 'brew': { const k = itemOn(t, 'stove'); if (k) k.water--; it.type = 'noodle'; break; }
+    case 'board': ev({ e: 'board', wi: u.i }); eat(); break;
+    case 'bag': ev({ e: 'bag', h: t, n: H.bags }); H.bags++; eat(); break;
+    case 'refuel': H.genFuel = 100; eat(); break;
+    case 'feed': H.fed[u.fam] = S.time; glad(); eat(); break;
+    case 'bandage': H.bandaged[u.fam] = S.time; glad(); break;
+    case 'comfort': H.comforted[u.fam] = S.time; glad(); break;
   }
+  ev({ e: 'done', id: p.id, a: u.act });
 }
-// apply a broadcast world edit (on every phone)
+// 每支手機都會套用的世界變化；hook 給畫面做特效
+export const hook = { fn: null };
 export function applyEvent(e) {
-  if (e.e === 'break') { const w = Wd.windows[e.wi]; if (w && !w.broken) { w.broken = true; for (const b of w.cells) Wd.setL(b, 0); } }
-  else if (e.e === 'board') Wd.boardWindow(e.wi);
-  else if (e.e === 'bag') Wd.placeSandbag(e.h, e.n);
+  if (e.e === 'break') { const w = S.win[e.wi]; if (w) w.broken = true; } else if (e.e === 'board') { const w = S.win[e.wi]; if (w) w.boarded = true; }
+  if (hook.fn) hook.fn(e);
 }
 
-// ---------- per-tick world update on the host: thrown items, kettles, generators
+// ---------- 每格更新：丟出去的東西、地上的東西被踢開、水壺、發電機、家人
 export function hostTick(dt, players) {
-  S.time += dt;
+  S.time += dt; const ps = [...players.values()]; tickFamily(dt, ps);
+  const bodies = ps.map(p => [p.x, p.z, .3]); for (let t = 0; t < 2; t++) for (const f of FAMILY) { const q = famPose(t, f.key); bodies.push([q.x, q.z, famR[f.key] - .06]); }
   for (const it of S.items.values()) {
-    if (it.on && it.type === 'kettle' && it.on.endsWith(':stove') && it.water > 0) it.heat = Math.min(1.5, it.heat + dt / 8);
-    if (!it.flying) continue;
-    it.flyT += dt;
-    it.vy -= 9.8 * dt;
-    const nx = it.x + it.vx * dt, ny = it.y + it.vy * dt, nz = it.z + it.vz * dt;
-    // a teammate with empty hands catches it
-    for (const q of players.values()) {
-      if (q.hold || (q.id === it.thrower && it.flyT < 0.35)) continue;
-      if (Math.hypot(q.x - nx, q.z - nz) < 0.7 && ny > q.y + 0.4 && ny < q.y + 1.9) { it.flying = false; it.holder = q.id; q.hold = it.id; break; }
+    if (it.type === 'kettle' && it.on && it.on.endsWith(':stove') && it.water > 0) it.heat = Math.min(1.5, it.heat + dt / 8);
+    if (!it.flying) {
+      if (it.holder || it.up) continue; const r = ITEM[it.type].r; let mv = false;
+      for (const b of bodies) { const dx = it.x - b[0], dz = it.z - b[1], d = Math.hypot(dx, dz), m = r + b[2]; if (d < m) { const k = d > .01 ? (m - d) / d : 1; it.x += dx * k + (d > .01 ? 0 : m); it.z += dz * k; mv = true; } }
+      for (const o of S.items.values()) { if (o === it || o.holder || o.up || o.flying) continue; const dx = it.x - o.x, dz = it.z - o.z, d = Math.hypot(dx, dz), m = r + ITEM[o.type].r - .05; if (d < m) { const k = d > .01 ? (m - d) / d * .5 : .5; it.x += dx * k + (d > .01 ? 0 : .2); it.z += dz * k; mv = true; } }
+      if (mv) { for (let n = 0; n < 6; n++) { const d = Gd.near(it.x, it.z), w = r * .9; if (d >= w) break; const e = .08, gx = Gd.near(it.x + e, it.z) - Gd.near(it.x - e, it.z), gz = Gd.near(it.x, it.z + e) - Gd.near(it.x, it.z - e), l = Math.hypot(gx, gz) || 1; it.x += gx / l * (w - d); it.z += gz / l * (w - d); } it.y = Gd.groundAt(it.x, it.z); }
+      continue;
     }
-    if (!it.flying) continue;
-    const m = Wd.vget(Math.floor(nx / Wd.vs), Math.floor(ny / Wd.vs), Math.floor(nz / Wd.vs));
-    if (m && (Wd.PAL[m][3] % 16) !== 4 && (Wd.PAL[m][3] % 16) !== 1) {
-      it.flying = false; it.vx = it.vy = it.vz = 0;
-      it.y = Wd.groundAt(it.x, it.z, it.y + 0.2);
-    } else { it.x = nx; it.y = ny; it.z = nz; }
-    if (it.y < 0) { it.flying = false; it.y = Wd.groundAt(it.x, it.z, 2); }
+    it.flyT += dt; it.vy -= 9.8 * dt; let nx = it.x + it.vx * dt, nz = it.z + it.vz * dt; const ny = it.y + it.vy * dt;
+    for (const q of ps) { if (q.hold || (q.id === it.thrower && it.flyT < .35)) continue; if (Math.hypot(q.x - nx, q.z - nz) < .75 && ny > q.y + .3 && ny < q.y + 2) { it.flying = false; it.holder = q.id; q.hold = it.id; break; } } if (!it.flying) continue;
+    // 撞到外牆就彈回來
+    const [lx, lz, sd] = Gd.local(nx, nz), sg = sd ? -1 : 1; let cx = lx, cz = lz; if (lx < .7 || lx > L.HW - .7) { it.vx *= -.3; cx = Math.max(.7, Math.min(L.HW - .7, lx)); } if (lz < .7 || lz > L.HD - .7) { it.vz *= -.3; cz = Math.max(.7, Math.min(L.HD - .7, lz)); } if (cx !== lx || cz !== lz) [nx, nz] = L.toWorld(sd, cx, cz); void sg;
+    it.x = nx; it.z = nz; it.y = ny; const land = (Gd.near(nx, nz) < .12 ? F + .75 : Gd.groundAt(nx, nz)); if (it.vy < 0 && ny <= land) settleItem(it);
   }
-  for (const H of S.houses) {
-    if (H.genOn) { H.genFuel -= dt * 0.5; if (H.genFuel <= 0) { H.genFuel = 0; H.genOn = false; } }
-  }
+  for (const H of S.houses) if (H.genOn) { H.genFuel -= dt * .5; if (H.genFuel <= 0) { H.genFuel = 0; H.genOn = false; } }
+}
+function settleItem(it) {                                    // 落地：桌面有空位就停在桌上，不然滾到旁邊的地上
+  it.flying = false; it.vx = it.vy = it.vz = 0; if (Gd.near(it.x, it.z) < .12) { let b = null, bd = .8; for (const s of Gd.slots) for (let t = 0; t < 2; t++) { const [x, z] = L.toWorld(t, s[0], s[2]), d = Math.hypot(x - it.x, z - it.z); if (d < bd && slotFree(x, z)) { bd = d; b = [x, s[1], z, t]; } } if (b) { it.x = b[0]; it.y = b[1]; it.z = b[2]; it.yaw = b[3] ? Math.PI : 0; it.up = true; return; } }
+  const r = ITEM[it.type].r; for (let n = 0; n < 60 && Gd.near(it.x, it.z) < r; n++) { const e = .08, gx = Gd.near(it.x + e, it.z) - Gd.near(it.x - e, it.z), gz = Gd.near(it.x, it.z + e) - Gd.near(it.x, it.z - e), l = Math.hypot(gx, gz) || 1; it.x += gx / l * .06; it.z += gz / l * .06; } it.y = Gd.groundAt(it.x, it.z); it.up = false;
 }
 
-// ---------- 狀況單: the same schedule for both teams; ev(e) broadcasts world edits
-const perHouse = 13;   // windows per house, same order in both houses
+// ---------- 狀況單：兩隊收到同樣的狀況
 export function eventTick(dt, ev, notify) {
-  if (S.over) return;
-  S.clock += dt;
-  const ph = phaseAt(S.clock);
-  // power follows the generator once the grid is down
+  if (S.over) return; S.clock += dt; const ph = phaseAt(S.clock), r = S.rng, k = S.clock;
   for (const H of S.houses) if (H.gridDown) H.power = H.genOn;
-  // spawn
-  if (ph.key !== 'eye' && S.clock >= S.nextEv) {
-    const r = S.rng;
-    const k = S.clock;
-    let type;
-    if (ph.key === 'prep') type = r() < 0.5 ? 'hunger' : 'scared';
-    else {
-      const w = [['win', 5], ['door', ph.key === 'storm1' ? 1.5 : 3], ['power', 1], ['hunger', 2], ['scared', 1.5]];
-      let sum = w.reduce((a, b) => a + b[1], 0), x = r() * sum;
-      type = w.find(a => (x -= a[1]) < 0)[0];
-    }
-    const sides = ph.key === 'storm2' ? ['front', 'right'] : ['back', 'left'];
-    const local = Wd.windows.slice(0, perHouse).map((w, i) => i).filter(i => sides.includes(Wd.windows[i].wall));
-    const wi = local[Math.floor(r() * local.length)];
-    const fam = FAMILY[Math.floor(r() * FAMILY.length)];
-    const need = ph.key === 'storm1' ? 3 : ph.key === 'storm2' ? 6 : 7;   // during 西南氣流 the water beats any sandbag wall
+  if (ph.key !== 'eye' && k >= S.nextEv) {
+    let type; if (ph.key === 'prep') type = r() < .5 ? 'hunger' : 'scared'; else { const w = [['win', 5], ['door', ph.key === 'storm1' ? 1.5 : 3], ['power', 1], ['hunger', 2], ['scared', 1.5]]; let x = r() * w.reduce((a, b) => a + b[1], 0); type = w.find(a => (x -= a[1]) < 0)[0]; }
+    const sides = ph.key === 'storm2' ? ['front', 'right'] : ['back', 'left'], loc = L.WINDOWS.map((w, i) => i).filter(i => sides.includes(L.WINDOWS[i].w)), wi = loc[Math.floor(r() * loc.length)], fam = FAMILY[Math.floor(r() * FAMILY.length)], need = ph.key === 'storm1' ? 3 : ph.key === 'storm2' ? 6 : 7;
     for (let t = 0; t < 2; t++) {
-      const H = S.houses[t]; if (H.out) continue;
-      const list = S.tickets[t];
-      let tk = null;
-      if (type === 'win') { const gi = wi + t * perHouse; const W = Wd.windows[gi]; if (!W.boarded && !W.broken && !list.some(x => x.type === 'win' && x.wi === gi)) tk = { type, wi: gi, label: W.room + TICKET_TXT.win, dur: 45 }; }
-      else if (type === 'door') { if (H.bags < need && !list.some(x => x.type === 'door')) tk = { type, need, label: TICKET_TXT.door + `（要 ${need} 包）`, dur: 55 }; }
-      else if (type === 'power') { if (!H.gridDown) { H.gridDown = true; H.power = H.genOn; } if (!H.genOn && !list.some(x => x.type === 'power')) tk = { type, label: TICKET_TXT.power, dur: 50 }; }
-      else if (type === 'hunger') { if (!list.some(x => x.type === 'hunger' && x.fam === fam.key)) tk = { type, fam: fam.key, label: fam.name + TICKET_TXT.hunger, dur: 70 }; }
-      else if (type === 'scared') { const kid = FAMILY.find(f => f.key === 'k'); if (!list.some(x => x.type === 'scared')) tk = { type, fam: kid.key, label: kid.name + TICKET_TXT.scared, dur: 30 }; }
-      if (tk) { tk.id = ++S.evN; tk.t0 = k; tk.fix = TICKET_FIX[type]; list.push(tk); }
+      const H = S.houses[t], l = S.tickets[t]; if (H.out) continue; let tk = null;
+      if (type === 'win') { const gi = wi + t * NW, W = S.win[gi]; if (!W.boarded && !W.broken && !l.some(x => x.type === 'win' && x.wi === gi)) tk = { wi: gi, who: W.room, dur: 45 }; }
+      else if (type === 'door') { if (H.bags < need && !l.some(x => x.type === 'door')) tk = { need, who: `要 ${need} 包`, dur: 55 }; }
+      else if (type === 'power') { if (!H.gridDown) { H.gridDown = true; H.power = H.genOn; } if (!H.genOn && !l.some(x => x.type === 'power')) tk = { who: '', dur: 50 }; }
+      else if (type === 'hunger') { if (!l.some(x => x.fam === fam.key)) tk = { fam: fam.key, who: fam.name, dur: 70 }; }
+      else if (!l.some(x => x.fam === 'k')) tk = { fam: 'k', who: '小孩', dur: 30 };
+      if (tk) l.push({ id: ++S.evN, type, t0: k, ...tk });
     }
-    // events come faster as the storm goes on
-    const gap = ph.key === 'prep' ? 45 : ph.key === 'storm1' ? 22 - Math.min(8, (k - 150) / 30) : ph.key === 'storm2' ? 13 : Math.max(5, 10 - (k - 660) / 60);
-    S.nextEv = k + gap;
+    S.nextEv = k + (ph.key === 'prep' ? 45 : ph.key === 'storm1' ? 22 - Math.min(8, (k - 150) / 30) : ph.key === 'storm2' ? 13 : Math.max(5, 10 - (k - 660) / 60));
   }
   if (ph.key === 'eye') S.nextEv = Math.max(S.nextEv, 425);
-  // a generator that runs dry during an outage puts the lights out again
-  for (let t = 0; t < 2; t++) { const H = S.houses[t]; if (H.gridDown && !H.genOn && !H.out && !S.tickets[t].some(x => x.type === 'power')) S.tickets[t].push({ id: ++S.evN, type: 'power', label: TICKET_TXT.power, fix: TICKET_FIX.power, dur: 50, t0: S.clock }); }
-  // resolve / fail
+  for (let t = 0; t < 2; t++) { const H = S.houses[t]; if (H.gridDown && !H.genOn && !H.out && !S.tickets[t].some(x => x.type === 'power')) S.tickets[t].push({ id: ++S.evN, type: 'power', who: '', dur: 50, t0: k }); }
   for (let t = 0; t < 2; t++) {
-    const H = S.houses[t];
-    S.tickets[t] = S.tickets[t].filter(tk => {
-      let done = false;
-      if (tk.type === 'win') done = Wd.windows[tk.wi].boarded;
-      else if (tk.type === 'door') done = H.bags >= tk.need;
-      else if (tk.type === 'power') done = H.genOn;
-      else if (tk.type === 'hunger') done = (H.fed[tk.fam] || -1) > tk.t0;
-      else if (tk.type === 'hurt') done = (H.bandaged[tk.fam] || -1) > tk.t0;
-      else if (tk.type === 'scared') done = (H.comforted[tk.fam] || -1) > tk.t0;
-      if (done) { notify(t, '✔ ' + tk.label + '：解決了'); return false; }
-      if (S.clock - tk.t0 < tk.dur) return true;
-      H.hp -= TICKET_HP[tk.type];
-      notify(t, '✘ ' + tk.label + `（耐久 -${TICKET_HP[tk.type]}）`);
-      if (tk.type === 'win') {
-        ev({ e: 'break', wi: tk.wi });
-        if (S.rng() < 0.6) { const f = FAMILY[Math.floor(S.rng() * FAMILY.length)]; S.tickets[t].push({ id: ++S.evN, type: 'hurt', fam: f.key, label: f.name + '被碎玻璃' + TICKET_TXT.hurt, fix: TICKET_FIX.hurt, dur: 50, t0: S.clock }); }
-      }
-      if (tk.type === 'door') H.flooded = true;
-      return false;
-    });
-    // late in the 西南氣流 the water just keeps coming in
-    if (S.clock > 900 && !H.out) H.hp -= dt * 0.4;
-    if (H.hp <= 0 && !H.out) { H.hp = 0; H.out = true; H.outAt = S.clock; }
+    const H = S.houses[t], add = []; S.tickets[t] = S.tickets[t].filter(tk => {
+      const done = tk.type === 'win' ? S.win[tk.wi].boarded : tk.type === 'door' ? H.bags >= tk.need : tk.type === 'power' ? H.genOn : tk.type === 'hunger' ? (H.fed[tk.fam] || -1) > tk.t0s : tk.type === 'hurt' ? (H.bandaged[tk.fam] || -1) > tk.t0s : (H.comforted[tk.fam] || -1) > tk.t0s;
+      if (tk.t0s == null) tk.t0s = S.time;
+      if (done) { notify(t, 1, tk); return false; } if (S.clock - tk.t0 < tk.dur) return true;
+      H.hp -= TK[tk.type].hp; notify(t, 0, tk);
+      if (tk.type === 'win') { ev({ e: 'break', wi: tk.wi }); if (r() < .6) { const f = FAMILY[Math.floor(r() * 3)]; if (!S.tickets[t].some(x => x.fam === f.key)) add.push({ id: ++S.evN, type: 'hurt', fam: f.key, who: f.name, dur: 50, t0: S.clock }); } }
+      if (tk.type === 'door') H.flooded = true; return false;
+    }); S.tickets[t].push(...add);
+    if (S.clock > 900 && !H.out) H.hp -= dt * .4; if (H.hp <= 0 && !H.out) { H.hp = 0; H.out = true; H.outAt = S.clock; }
   }
-  const alive = S.houses.map((H, i) => H.out ? -1 : i).filter(i => i >= 0);
-  if (alive.length < 2) S.over = { winner: alive.length ? alive[0] : -1, at: S.clock };
+  const al = S.houses.map((H, i) => H.out ? -1 : i).filter(i => i >= 0); if (al.length < 2) S.over = { winner: al.length ? al[0] : -1, at: S.clock };
 }
+export const ticketText = tk => ({ title: (tk.who && !tk.who.startsWith('要') ? tk.who : '') + TK[tk.type].txt, note: tk.type === 'door' ? tk.who : '', fix: TK[tk.type].fix, hp: TK[tk.type].hp });
 
-// ---------- compact snapshot for the network
+// ---------- 網路封包
+const TT = Object.keys(TK), f2 = v => +v.toFixed(2);
 export function packState() {
   return {
-    it: [...S.items.values()].map(i => [i.id, TYPES.indexOf(i.type), +i.x.toFixed(2), +i.y.toFixed(2), +i.z.toFixed(2), +i.yaw.toFixed(2), i.holder, i.on, i.water, +i.heat.toFixed(2)]),
-    hs: S.houses.map(H => [H.bags, Math.round(H.genFuel), H.genOn ? 1 : 0]),
-    stk: S.st.map(s => s.stockLeft),
-    t: +S.time.toFixed(2),
-    ck: +S.clock.toFixed(2),
-    hp: S.houses.map(H => [Math.round(H.hp), H.power ? 1 : 0, H.out ? 1 : 0, H.outAt || 0]),
-    tk: S.tickets.map(l => l.map(x => [x.id, x.label, x.fix, x.dur, +(S.clock - x.t0).toFixed(1)])),
-    ov: S.over,
+    it: [...S.items.values()].map(i => [i.id, TYPES.indexOf(i.type), f2(i.x), f2(i.y), f2(i.z), f2(i.yaw), i.holder, i.on, i.water, f2(i.heat), (i.flying ? 1 : 0) | (i.up ? 2 : 0)]),
+    hs: S.houses.map(H => [H.bags, Math.round(H.genFuel), H.genOn ? 1 : 0, Math.round(H.hp), H.power ? 1 : 0, H.out ? 1 : 0, H.outAt || 0, H.flooded ? 1 : 0]), stk: S.st.map(s => s.stockLeft), t: f2(S.time), ck: f2(S.clock),
+    fm: S.fam.map(m => FAMILY.map(f => { const s = m[f.key]; return [f2(s.d), s.dir, s.mood, s.sp]; })),
+    tk: S.tickets.map(l => l.map(x => [x.id, TT.indexOf(x.type), x.who, x.dur, +(S.clock - x.t0).toFixed(1), x.wi ?? -1, x.fam || ''])), ov: S.over,
   };
 }
 export function unpackState(m) {
-  S.items.clear();
-  for (const a of m.it) S.items.set(a[0], { id: a[0], type: TYPES[a[1]], x: a[2], y: a[3], z: a[4], yaw: a[5], holder: a[6], on: a[7], water: a[8], heat: a[9], flying: false });
-  m.hs.forEach((h, i) => { const H = S.houses[i]; H.bags = h[0]; H.genFuel = h[1]; H.genOn = !!h[2]; });
-  m.stk.forEach((v, i) => { if (S.st[i]) S.st[i].stockLeft = v; });
-  S.time = m.t;
-  S.clock = m.ck;
-  m.hp.forEach((h, i) => { const H = S.houses[i]; H.hp = h[0]; H.power = !!h[1]; H.out = !!h[2]; H.outAt = h[3]; });
-  S.tickets = m.tk.map(l => l.map(a => ({ id: a[0], label: a[1], fix: a[2], dur: a[3], age: a[4] })));
-  S.over = m.ov;
+  const old = new Map(S.items); S.items.clear(); for (const a of m.it) { const o = old.get(a[0]); S.items.set(a[0], { id: a[0], type: TYPES[a[1]], x: a[2], y: a[3], z: a[4], yaw: a[5], holder: a[6], on: a[7], water: a[8], heat: a[9], flying: !!(a[10] & 1), up: !!(a[10] & 2), sx: o ? o.sx : undefined, sy: o ? o.sy : undefined, sz: o ? o.sz : undefined }); }
+  m.hs.forEach((h, i) => Object.assign(S.houses[i], { bags: h[0], genFuel: h[1], genOn: !!h[2], hp: h[3], power: !!h[4], out: !!h[5], outAt: h[6], flooded: !!h[7] })); m.stk.forEach((v, i) => { if (S.st[i]) S.st[i].stockLeft = v; });
+  S.time = m.t; S.clock = m.ck; m.fm.forEach((l, t) => l.forEach((a, i) => { const s = S.fam[t][FAMILY[i].key]; if (Math.abs(s.d - a[0]) > .6) s.d = a[0]; else s.d += (a[0] - s.d) * .35; s.dir = a[1]; s.mood = a[2]; s.sp = a[3]; }));
+  S.tickets = m.tk.map(l => l.map(a => ({ id: a[0], type: TT[a[1]], who: a[2], dur: a[3], age: a[4], wi: a[5], fam: a[6] || undefined }))); S.over = m.ov;
 }
-export function ticketView(team) { return S.tickets[team].map(x => ({ id: x.id, label: x.label, fix: x.fix, left: Math.max(0, x.dur - (x.age != null ? x.age : S.clock - x.t0)), dur: x.dur })); }
+export const clientTick = dt => { S.time += dt; S.clock += dt; for (let t = 0; t < 2; t++) { for (const f of FAMILY) { const s = S.fam[t][f.key]; s.d = Math.max(0, Math.min(f.len, s.d + s.dir * s.sp * dt)); } for (const x of S.tickets[t]) if (x.age != null) x.age += dt; } };
+export function ticketView(t) { return S.tickets[t].map(x => ({ id: x.id, type: x.type, wi: x.wi, fam: x.fam, ...ticketText(x), left: Math.max(0, x.dur - (x.age != null ? x.age : S.clock - x.t0)), dur: x.dur })); }
