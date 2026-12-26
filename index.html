@@ -36,26 +36,31 @@
 
 <div id="game">
   <div id="tl"><canvas id="map" class="px"></canvas><div class="ck"><b id="clk">18:00</b><span id="phn"></span><small id="phs"></small></div></div>
+  <div class="tb"><button id="zoom" class="px" aria-label="看整間房子"><i></i></button><button id="help" class="px" aria-label="怎麼玩">？</button></div>
   <svg id="wire" preserveAspectRatio="none" viewBox="0 0 100 10"><path d="M0 1 Q50 8 100 1" fill="none" stroke="#2a1a14" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
   <div id="tickets"></div>
   <div id="tr">
     <div class="hpb" id="hpBoxA"><canvas id="hpA"></canvas><div><span>我們</span><b id="hnA"></b><u><s id="hbA"></s></u></div></div>
     <div class="hpb sm"><canvas id="hpB"></canvas><div><span>對手</span><b id="hnB"></b><u><s id="hbB"></s></u></div></div>
-    <button id="zoom" class="px" aria-label="鏡頭遠近"><i></i></button>
   </div>
-  <div id="marks"></div><div id="tags"></div>
+  <div id="names"></div><div id="marks"></div><div id="tags"></div>
   <div id="joyZone"></div>
   <div id="joy"><i class="sw"></i><i id="knob"><s></s><s></s></i></div>
+  <div id="job"></div>
   <div id="btns">
-    <button class="ab" id="b_throw"><i class="fc"><i class="ic" id="i_throw" style="background-position:80% 50%"></i></i><span>丟</span></button>
-    <button class="ab" id="b_grab"><i class="fc"><i class="ic" id="i_grab"></i><em id="n_grab"></em></i><span id="h_grab">拿／放</span></button>
-    <button class="ab big" id="b_use"><i class="rg" id="r_use"></i><i class="fc"><i class="ic" id="i_use"></i></i><span id="h_use">使用</span></button>
+    <button class="ab no" id="b_throw"><i class="fc"><i class="ic" id="i_throw" style="background-position:80% 50%"></i></i><span>丟</span></button>
+    <button class="ab no" id="b_drop"><i class="fc"><i class="ic" id="i_drop"></i></i><span>放下</span></button>
+    <button class="ab no" id="b_alt"><i class="fc"><i class="ic" id="i_alt"></i></i><span id="h_alt"></span></button>
     <button class="ab" id="b_dash"><i class="rg" id="r_dash"></i><i class="fc"><i class="ic" id="i_dash" style="background-position:60% 50%"></i></i><span>跑</span></button>
+    <button class="ab way" id="b_act"><i class="cp"><s></s></i><i class="rg" id="r_act"></i><i class="fc"><i class="ic" id="i_act"></i></i><span id="h_act"></span></button>
   </div>
-  <div id="hold" class="px" style="display:none"></div>
   <div id="toast" class="px"></div>
   <div id="news"><b id="nwA"></b><span id="nwB"></span></div>
   <div id="fps"></div>
+  <div id="intro"><div class="ip">
+    <h2>颱風來了，兩家比誰撐得久</h2>
+    <div class="is"><div><i class="ic" style="background-position:20% 75%"></i><i class="ic" style="background-position:0% 75%"></i><p><b>家裡會一直出狀況</b>阿嬤餓了、窗戶要破了、停電了，都會夾在畫面上面</p></div><div class="g"><i class="ch"></i><i class="ch"></i><i class="ch"></i><p><b>跟著黃色箭頭走</b>它會帶你去拿東西、去做事，不用自己找</p></div><div><i class="bt"><i class="ic" style="background-position:60% 25%"></i></i><p><b>按鈕亮了就按</b>右下角大按鈕，上面會寫按下去做什麼</p></div></div>
+    <button class="btn red px" id="inGo"><b>開始守家</b></button></div></div>
   <div id="over"></div>
 </div>
 <div id="rot"><div class="phone"></div><b>把手機轉橫</b><span>這樣才看得到整間房子</span></div>

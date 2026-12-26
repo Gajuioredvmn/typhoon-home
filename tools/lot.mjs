@@ -41,8 +41,8 @@ export function buildLot() {
     b(-8, -.4, a, 36, 0, e, 0); b(-8, -.4, a, 36, -.3, e, WATER); b(-8, -.4, a, 36, 0, a + .05, CONC); b(-8, -.4, e - .05, 36, 0, e, CONC);
     for (let x = -8; x < 36; x += 2) { b(x, -.1, a, x + 1.35, 0, e, P('#c2bdb0', { cls: CLS.CONCRETE, c2: '#a29d90', p: 1, j: 2 })); for (let q = x + 1.4; q < x + 2; q += .1) b(q, -.1, a, q + .05, -.05, e, C.iron); }
   }
-  // 工作區的地面清出來，地上的東西才看得到：右院水泥地（發電機、油桶）、左院泥土地（沙堆）
-  b(29, -.05, 4.3, 32, 0, 8.4, CONC); b(29, -.05, 8.4, 31.2, 0, 11, CONC); { const DIRT = P('#b4925f', { cls: CLS.GROUND, c2: '#96774a', j: 4 }); for (let i = X(-4.9); i < X(-1); i++) for (let k = Z(3.9); k < Z(9.4); k++) { const x = ORG[0] + (i + .5) * c2, z = ORG[2] + (k + .5) * c2, d = Math.hypot((x + 2.3) / 2.5, (z - 6.5) / 2.7) + (vnoise(x * 1.7, 2, z * 1.7) - .5) * .35; if (d < 1 && x > ORG[0]) { const q = g.i(i, Y(0) - 1, k); if (g.d[q] === GRASS) g.d[q] = DIRT; } } }
+  // 工作區的地面清出來，地上的東西才看得到：右院水泥地（發電機、油桶）、左院泥土地（停機車）
+  b(29, -.05, 1.6, 32, 0, 8.4, CONC); b(29, -.05, 8.4, 31.2, 0, 11, CONC); { const DIRT = P('#b4925f', { cls: CLS.GROUND, c2: '#96774a', j: 4 }); for (let i = X(-4.9); i < X(-1); i++) for (let k = Z(3.9); k < Z(9.4); k++) { const x = ORG[0] + (i + .5) * c2, z = ORG[2] + (k + .5) * c2, d = Math.hypot((x + 2.3) / 2.5, (z - 6.5) / 2.7) + (vnoise(x * 1.7, 2, z * 1.7) - .5) * .35; if (d < 1 && x > ORG[0]) { const q = g.i(i, Y(0) - 1, k); if (g.d[q] === GRASS) g.d[q] = DIRT; } } }
   // 稻田（後院外）與田埂
   b(-8, -.1, -7, 36, 0, -3.2, 0); b(-8, -.2, -7, 36, -.1, -3.2, PADDY); b(-8, -.1, -3.4, 36, .1, -3, MUD); for (const x of [-1.5, 14, 29.5]) b(x, -.1, -7, x + .4, .05, -3.2, MUD);
   // ===== 地基與地板
@@ -75,7 +75,7 @@ export function buildLot() {
   for (let k = 0; k < 24; k++) b(20.6, 0, 15 + k * .05, 25.4, FLOOR - (k + 1) * .0125 < .05 ? .05 : Math.round((FLOOR - (k + 1) * .0125) / .05) * .05, 15.05 + k * .05, BASEC);
   b(-.9, 0, 5, 0, .15, 6.6, BASEC); b(28, 0, 9, 28.9, .15, 10.6, BASEC);
   // 沙堆
-  for (let i = X(-4.1); i < X(-1.3); i++) for (let k = Z(5); k < Z(7.8); k++) { const x = ORG[0] + (i + .5) * c2, z = ORG[2] + (k + .5) * c2, d = 1 - Math.hypot((x + 2.7) / 1.3, (z - 6.4) / 1.25) + (vnoise(x * 3, 0, z * 3) - .5) * .22; if (d > 0) for (let j = 0; j < d * 17; j++) g.set(i, Y(0) + j, k, P('#dcb673', { j: 5 })); }
+  for (let i = X(4.2); i < X(7.0); i++) for (let k = Z(16.3); k < Z(19.1); k++) { const x = ORG[0] + (i + .5) * c2, z = ORG[2] + (k + .5) * c2, d = 1 - Math.hypot((x - 5.6) / 1.3, (z - 17.7) / 1.2) + (vnoise(x * 3, 0, z * 3) - .5) * .22; if (d > 0) for (let j = 0; j < d * 17; j++) g.set(i, Y(0) + j, k, P('#dcb673', { j: 5 })); }
   // 切面（剖面圖的深色邊），獨立一層，標題畫面不顯示
   const cap = new Vox(DIM[0], DIM[1], DIM[2]);
   for (let k = Z(0); k < Z(HD); k++) for (let i = X(0); i < X(HW); i++) for (let j = Y(FLOOR + .4); j < Y(FLOOR + 3); j++) { const q = g.d[g.i(i, j, k)]; if (!q || g.d[g.i(i, j + 1, k)]) continue; if (q === FRAME || paintOf(q).cls === CLS.WOOD && q !== TRIM) continue; cap.d[cap.i(i, j + 1, k)] = CAP; }
@@ -95,7 +95,7 @@ export function buildLot() {
   };
   const cutY = (v, a, e) => { const w = new Vox(v.nx, v.ny - (e - a), v.nz); for (let z = 0; z < v.nz; z++) for (let y = 0; y < v.ny; y++) { if (y >= a && y < e) continue; const t = y < a ? y : y - (e - a); for (let x = 0; x < v.nx; x++) w.d[w.i(x, t, z)] = v.d[v.i(x, y, z)]; } return w; };
   // 廚房
-  place(cutY(I.kitchenCounter(), 9, 15), 3.3, .825); place(I.rangeHood(), 5.075, .675, 0, FLOOR + 1.5, { hang: 1 }); place(I.wallShelf(44, 5), 1.1, .54, 0, FLOOR + 1.3, { hang: 1 }); place(I.gasTank(), 6.46, .66); place(I.fridge(), 7.3, .87); place(cutY(I.kitchenIsland(), 24, 30), 4.6, 4.4);
+  place(cutY(I.kitchenCounter(word), 9, 15), 3.3, .85); place(I.rangeHood(), 5.075, .675, 0, FLOOR + 1.68, { hang: 1 }); place(I.wallShelf(44, 5), 1.1, .54, 0, FLOOR + 1.8, { hang: 1 }); place(I.gasTank(), 6.46, .66); place(I.fridge(), 7.3, .87); place(cutY(I.kitchenIsland(), 24, 30), 4.6, 4.4);
   // 餐廳
   place(cutY(I.roundTable(), 9, 14), 13, 3.5); for (const a of [62, 118, 242, 298]) { const t = a * Math.PI / 180; place(cutY(I.stool(), 9, 13), 13 + Math.cos(t) * 1.52, 3.5 + Math.sin(t) * 1.45); }
   place(I.bowlCabinet(), 12.95, .69); place(I.dispenser(), 8.6, .66); place(I.floorFan(), 17.2, .75); place(I.wallClock(), 12.95, .44, 0, FLOOR + 2.05, { hang: 1 }); place(I.calendar(), 8.62, .43, 0, FLOOR + 1.62, { hang: 1 }); place(I.photoFrame(22, 16, 0), 17.15, .43, 0, FLOOR + 1.6, { hang: 1 });
@@ -106,7 +106,7 @@ export function buildLot() {
   // 阿嬤房
   place(I.grannyBed(), 1.4, 8.97); place(I.dresser(), 5.98, 8.34); place(I.ovalRug(52, 40, [P('#a33b32', { cls: CLS.CLOTH }), P('#e8cf9a', { cls: CLS.CLOTH }), P('#4f7f66', { cls: CLS.CLOTH })]), 3.8, 11.5); place(I.rockingChair(), 3.9, 11.5); place(I.sewingMachine(), .72, 13.62, 1); place(I.slippers(), 2.65, 9.75);
   // 客廳
-  place(I.altar(), 13.1, 8.47); place(I.tvSet(), 18.34, 8.35); place(rug(), 16.4, 11.35); place(I.teaTable(), 16.4, 11.05); place(I.woodSofa(), 16.4, 12.4, 2); place(mahjong(), 9.5, 11.5); for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) place(cutY(I.stool(C.grn, C.grnd), 9, 13), 9.5 + dx * .95, 11.5 + dz * .95);
+  place(I.altar(), 13.1, 8.47); place(I.tvSet(), 18.34, 8.35); place(rug(), 16.4, 11.35); place(I.teaTable(), 16.4, 11.05); place(I.woodSofa(), 16.4, 12.4, 2); place(mahjong(), 9.5, 11.95); for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) place(cutY(I.stool(C.grn, C.grnd), 9, 13), 9.5 + dx * .95, 11.95 + dz * .95);
   place(I.shoeRack(), 11.55, 14.33, 2); place(I.umbrellas(), 14.4, 14.3); place(O.pot(3, 4), 7.68, 14.1); place(O.pot(1, 7), 7.62, 8.45);
   // 車庫
   place(cutY(I.workbench(), 21, 27), 23, 11.3); place(I.lumberRack(), 20.45, 8.42); place(I.toolShelf(), 26.5, 8.28); place(I.cartons(), 19.85, 13.55); place(I.tires(), 27.1, 14.15);
@@ -114,12 +114,12 @@ export function buildLot() {
   place(doorway(), 13.1, 14.93, 0, FLOOR); place(I.doorMat(), 13.1, 15.25, 0, .15);
   for (const x of [2.2, 5.4, 9.6, 16.6]) place(O.planter(Math.round(x * 3), 58), x, 15.3, 0, 0);
   [[.35, 15.45, 4, 3], [7.6, 15.45, 2, 5], [11.25, 15.5, 0, 6], [15.0, 15.5, 5, 8], [19.3, 15.45, 0, 9], [20.1, 15.5, 1, 4], [26.1, 15.5, 2, 12], [27.1, 15.45, 6, 2]].forEach(([x, z, k, s]) => place(O.pot(k, s), x, z, 0, 0));
-  place(O.scooter(), 7.4, 17.35, 1, 0); place(O.scooter(C.bluel, C.blue), 5.0, 17.45, 1, 0); place(O.plasticChair(), 17.2, 17.0, 0, 0); place(O.plasticChair(C.redl, C.red), 18.4, 17.15, 0, 0); place(O.bench(), 1.6, 17.2, 0, 0); place(I.bicycle(), 27.2, 17.0, 0, 0);
+  place(O.scooter(), -2.4, 6.0, 1, 0); place(O.scooter(C.bluel, C.blue), -2.4, 7.5, 1, 0); place(O.shovel(), 4.35, 18.45, 0, .1); place(O.bagPile(), 3.75, 17.2, 1, 0); place(O.plasticChair(), 17.2, 17.0, 0, 0); place(O.plasticChair(C.redl, C.red), 18.4, 17.15, 0, 0); place(O.bench(), 1.6, 17.2, 0, 0); place(I.bicycle(), 27.2, 17.0, 0, 0);
   place(O.streetLamp(), -3.4, 19.4, 0, 0); place(O.utilityPole(), 34.4, 18.9, 0, 0);
   // 左院
-  place(O.waterTower(), -2.7, 1.2, 0, 0); place(O.shovel(), -3.5, 5.6, 0, .25); place(O.bagPile(), -1.55, 8.6, 0, 0); place(O.dogHouse(), -1.2, 3.35, 0, 0); place(O.acUnit(), -.2, 8.9, 3, .75, { hang: 1 });
+  place(O.waterTower(), -2.7, 1.2, 0, 0); place(O.dogHouse(), -1.2, 3.35, 0, 0); place(O.acUnit(), -.2, 8.9, 3, .75, { hang: 1 });
   // 右院
-  place(O.generator(), 30.1, 5.6, 0, 0); place(O.barrel(), 29.2, 13.3, 0, 0); place(O.barrel(C.red, C.redd), 30.0, 13.7, 0, 0); place(O.brickStack(), 31.6, 12.7, 1, 0); place(O.chickenCoop(), 30.8, 1.5, 0, 0); place(O.laundry(4, 2), 31.7, 11.1, 0, 0); place(O.acUnit(), 28.2, 7.0, 1, .75, { hang: 1 });
+  place(O.generator(), 30.2, 3.0, 0, 0); place(O.barrel(), 29.2, 13.3, 0, 0); place(O.barrel(C.red, C.redd), 30.0, 13.7, 0, 0); place(O.brickStack(), 31.6, 12.7, 1, 0); place(O.chickenCoop(), 31.9, 8.0, 0, 0); place(O.laundry(4, 2), 31.7, 11.1, 0, 0); place(O.acUnit(), 28.2, 7.0, 1, .75, { hang: 1 });
 
   // ===== 植物
   const plants = [], r = rng(2026);
@@ -137,7 +137,7 @@ export function buildLot() {
   for (const [a, e] of [[-15.6, -7.95], [35.95, 43.6]]) for (let z = -6.6; z < 19.3; z += .43) for (let x = a; x < e; x += .43) { const px = x + (r() - .5) * .4, pz = z + (r() - .5) * .4, n = vnoise(px * .7 + 9, 3, pz * .7), f = vnoise(px * .42 + 31, 5, pz * .42 + 7); if (r() > .62 + n * .4) continue; add(r() < .14 ? 'grassDry' : 'grass' + (1 + Math.floor(r() * 4)), px, pz, { y: -.05, s: .95 + r() * .6 }); if (f > .55 && r() < (f - .45) * 1.4) add('fl' + ['Red', 'Blue', 'Yel', 'Wht', 'Pnk'][Math.floor(vnoise(px * .3, 8, pz * .3) * 2.4 + r() * 2.6) % 5], px + .06, pz + .05, { y: -.05, s: .9 + r() * .4 }); }
   for (let z = -6.85; z < -3.5; z += .33) for (let x = -7.8; x < 35.8; x += .33) { const px = x + (r() - .5) * .1, pz = z + (r() - .5) * .1; if ([-1.5, 14, 29.5].some(q => px > q - .15 && px < q + .55)) continue; add(r() < .5 ? 'rice1' : 'rice2', px, pz, { y: -.1, s: .9 + r() * .25 }); }
   [[-4.7, -.9, 1.0, 'banana1'], [-5.9, 9.4, 1.1, 'banana2'], [33.9, 7.6, 1.05, 'banana1'], [34.5, -1.4, 1.1, 'banana2'], [-6.3, 3.9, 1, 'palm'], [35.0, 11.2, .95, 'palm'], [33.4, -2.2, 1.05, 'palm'], [-6.8, 16.4, 1, 'tree'], [35.2, 15.6, .9, 'tree']].forEach(([x, z, s, m]) => { add(m, x, z, { s, sw: 1 }); blocks.push([x, z, .28]); });
-  [[-1.7, 11.4, 1, 'bushP'], [-4.6, 12.9, 1.1, 'bush'], [32.6, 9.4, .9, 'bush'], [32.8, 6.9, .8, 'bushR'], [-3.9, 16.8, 1.1, 'bushR'], [31.3, 16.4, 1, 'bushP'], [33.4, 14.0, 1.1, 'bush'], [29.2, -1.7, .8, 'bush'], [-1.0, -1.9, .8, 'bush'], [8, -2.2, .7, 'bush'], [20, -2.3, .8, 'bushR']].forEach(([x, z, s, m]) => { add(m, x, z, { s, sw: .6 }); blocks.push([x, z, .5 * s]); });
+  [[-1.7, 11.4, 1, 'bushP'], [-4.6, 12.9, 1.1, 'bush'], [32.6, 9.4, .9, 'bush'], [33.4, 5.6, .8, 'bushR'], [-3.9, 16.8, 1.1, 'bushR'], [31.3, 16.4, 1, 'bushP'], [33.4, 14.0, 1.1, 'bush'], [29.2, -1.7, .8, 'bush'], [-1.0, -1.9, .8, 'bush'], [8, -2.2, .7, 'bush'], [20, -2.3, .8, 'bushR']].forEach(([x, z, s, m]) => { add(m, x, z, { s, sw: .6 }); blocks.push([x, z, .5 * s]); });
   add('bougain', 28.75, 15.35, { yaw: 0, s: 1, sw: .5 }); blocks.push([28.6, 15.3, .3]);
 
   return { hi, g, cap, ghost, fine, glass, plants, blocks, X, Y, Z, SK };

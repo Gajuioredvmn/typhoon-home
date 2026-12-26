@@ -52,19 +52,19 @@ export function windowPose(w) {
 }
 // 工作站：x, z 物品擺放點；y 檯面高度；spots 站的位置（沒寫的話就站在最近的空地）
 export const STATIONS = [
-  { k: 'planks', name: '木板堆', x: 20.45, z: 8.5, y: FLOOR + 0.62, kind: 'dispenser', gives: 'plank', stock: 10, r: 1.35 },
+  { k: 'planks', name: '木板堆', x: 20.45, z: 8.5, y: FLOOR + 0.62, kind: 'dispenser', gives: 'plank', stock: 30, r: 1.5, spots: [[20.45, 9.32], [21.2, 9.32]] },
   { k: 'bench', name: '工作台', x: 23.0, z: 11.3, y: FLOOR + 0.7, kind: 'bench', r: 1.65, spots: [[22.9, 10.46], [22.9, 12.14]] },
-  { k: 'stove', name: '瓦斯爐', x: 5.35, z: 0.85, y: FLOOR + 0.825, kind: 'stove', spots: [[4.5, 1.58]] },
-  { k: 'sink', name: '水槽', x: 3.0, z: 0.85, y: FLOOR + 0.7, kind: 'sink', spots: [[2.15, 1.58]] },
-  { k: 'cups', name: '泡麵', x: 1.15, z: 0.85, y: FLOOR + 0.7, kind: 'dispenser', gives: 'cup', stock: 8 },
-  { k: 'gen', name: '發電機', x: 30.1, z: 5.6, y: GROUND + 0.8, kind: 'gen', outdoor: true, r: 1.75, spots: [[29.02, 5.6]] },
-  { k: 'sand', name: '沙堆', x: -2.7, z: 6.4, y: GROUND + 0.3, kind: 'sand', outdoor: true, r: 2.3 },
+  { k: 'stove', name: '瓦斯爐', x: 5.35, z: 0.85, y: FLOOR + 0.825, kind: 'stove', r: 1.5, spots: [[5.35, 1.62], [4.55, 1.62]] },
+  { k: 'sink', name: '水槽', x: 3.0, z: 0.85, y: FLOOR + 0.7, kind: 'sink', r: 1.5, spots: [[2.75, 1.62], [2.15, 1.62]] },
+  { k: 'cups', name: '泡麵', x: 1.15, z: 0.85, y: FLOOR + 0.9, kind: 'dispenser', gives: 'cup', stock: 30, r: 1.45, spots: [[1.25, 1.62]] },
+  { k: 'gen', name: '發電機', x: 30.2, z: 3.0, y: GROUND + 0.95, kind: 'gen', outdoor: true, r: 1.9, spots: [[28.97, 3.0]] },
+  { k: 'sand', name: '沙堆', x: 5.6, z: 17.7, y: GROUND + 0.3, kind: 'sand', outdoor: true, r: 2.3, spots: [[7.05, 17.55], [5.75, 16.3]] },
   { k: 'door', name: '大門', x: 13.1, z: 16.0, y: GROUND, kind: 'door', outdoor: true, r: 1.75 },
 ];
 export const ITEM_SPOTS = [
   { type: 'kettle', x: 5.35, z: 0.85, y: FLOOR + 0.825, on: 'stove' },
   { type: 'kit', x: 12.35, z: 3.35, y: FLOOR + 0.625 },
-  { type: 'fuel', x: 29.6, z: 7.35, y: GROUND }, { type: 'fuel', x: 30.35, z: 7.4, y: GROUND },
+  { type: 'fuel', x: 29.55, z: 5.0, y: GROUND }, { type: 'fuel', x: 30.3, z: 5.0, y: GROUND }, { type: 'fuel', x: 31.05, z: 5.0, y: GROUND }, { type: 'fuel', x: 30.65, z: 5.75, y: GROUND },
 ];
 // 大門口的沙包牆：每層 3 包，最多兩層
 export const bagSpot = n => { const r = Math.floor(n / 3), c = [1, 0, 2][n % 3]; return { x: 13.1 + (c - 1) * 0.62 + (r ? 0.14 : 0), y: GROUND + r * 0.31, z: 16.0 + (r ? 0.02 : 0), yaw: ((n * 37) % 7 - 3) * 0.02 }; };
@@ -73,8 +73,8 @@ export const SPAWN = [[11.9, 12.2], [14.3, 12.2]];
 // 家人平常走動的路線
 export const FAMILY = [
   { key: 'g', name: '阿嬤', path: [[9.4, 9.75], [16.6, 9.75]], speed: 0.45 },
-  { key: 'k', name: '小孩', path: [[9.4, 6.1], [16.6, 6.1]], speed: 1.5 },
-  { key: 'd', name: '狗', path: [[1.7, 2.9], [6.9, 2.9]], speed: 1.7 },
+  { key: 'k', name: '小孩', path: [[9.4, 6.8], [16.6, 6.8]], speed: 1.5 },
+  { key: 'd', name: '狗', path: [[1.5, 6.4], [6.6, 6.4]], speed: 1.7 },
 ];
 export const WANDER = [[13.1, 13.4], [9.6, 13.6], [16.6, 13.6], [9.8, 9.2], [16.3, 9.2], [13.1, 6.9], [9.6, 3.2], [16.4, 3.4], [6.6, 6.6], [1.6, 6.0], [3.7, 9.3], [5.9, 12.0], [21.0, 9.4], [21.0, 13.0], [26.0, 13.2], [24.0, 6.6], [22.6, 3.0]];
 // 每間房的燈

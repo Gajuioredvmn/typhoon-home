@@ -4,7 +4,7 @@ import sys, os, json, io, re
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFont
 base = sys.argv[1]
-SMALL = '家和萬事興平安即是福風調雨順颱天守春車庫前請勿停車'
+SMALL = '家和萬事興平安即是福風調雨順颱天守春車庫前請勿停車泡麵電'
 TITLE = '颱風天守家'
 maps = {}
 def load(css, wt, ch, size):                                   # 從 CSS 的 unicode-range 找出是哪個分檔

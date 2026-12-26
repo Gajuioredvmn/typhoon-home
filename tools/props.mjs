@@ -36,8 +36,8 @@ export function foliage(v, cx, cy, cz, rx, ry, rz, cols, n, seed, big = 0) {
 const leg = (v, x, z, w, h, c) => v.box(x, 0, z, x + w, h, z + w, c);
 
 // ================= 廚房
-export function kitchenCounter() {
-  const W = 232, v = V(W, 64, 34), body = C.mint, top = P('#dcdfdc', { cls: CLS.METAL, j: 2 });
+export function kitchenCounter(word) {
+  const W = 232, v = V(W, 72, 36), body = C.mint, top = P('#dcdfdc', { cls: CLS.METAL, j: 2 });
   v.box(1, 0, 1, W, 3, 29, C.dark); v.box(0, 3, 0, W, 31, 30, body);
   for (let x = 1, i = 0; x < W - 8; x += 23, i++) {
     if (i === 6 || i === 7) continue;                                    // 瓦斯爐下方是抽屜
@@ -64,18 +64,21 @@ export function kitchenCounter() {
   v.cyl('y', 176, 17, 39, 44, 7, C.iron, 11); v.cyl('y', 176, 17, 41, 45, 7, 0, 10); v.cyl('y', 176, 17, 41, 42, 8, (x, y, z) => h3(x, 1, z) < 0.35 ? C.leafB : h3(x, 2, z) < 0.3 ? C.org : C.yeld); v.box(175, 43, 28, 178, 45, 33, C.w2z);
   // 電鍋、砧板、醬油油瓶
   v.cyl('y', 140, 16, 34, 47, 8.5, P('#3f9a55', { j: 1 })); v.cyl('y', 140, 16, 47, 49, 9, C.chrome); v.cyl('y', 140, 16, 49, 51, 2, C.black); v.box(130, 40, 14, 132, 44, 18, C.black); v.box(148, 40, 14, 150, 44, 18, C.black); v.box(137, 36, 24, 143, 40, 25, C.white); v.box(139, 37, 25, 141, 39, 26, C.red);
-  v.rbox(44, 34, 10, 62, 36, 26, 1, C.w4z); v.box(47, 36, 13, 58, 37, 15, C.leafB); v.box(46, 36, 13, 49, 37, 15, C.white); v.box(47, 36, 17, 57, 37, 18, C.leafD); v.box(50, 36, 21, 59, 37, 23, C.chrome); v.box(46, 36, 21, 50, 37, 23, C.wd);
-  [[216, C.ink, C.red], [221, C.yeld, C.white], [226, C.redd, C.yel]].forEach(([x, a, b], i) => { v.cyl('y', x, 9 + i * 4, 34, 43 - i, 2.4, a); v.cyl('y', x, 9 + i * 4, 43 - i, 47 - i, 1.2, b); v.box(x - 2, 37, 11 + i * 4, x + 2, 41, 12 + i * 4, C.paper); });
+  
+  [[219, C.ink, C.red], [224, C.yeld, C.white], [229, C.redd, C.yel]].forEach(([x, a, b], i) => { v.cyl('y', x, 9 + i * 4, 34, 43 - i, 2.4, a); v.cyl('y', x, 9 + i * 4, 43 - i, 47 - i, 1.2, b); v.box(x - 2, 37, 11 + i * 4, x + 2, 41, 12 + i * 4, C.paper); });
   // 一箱泡麵（左邊，x=30 附近）
-  noodleCarton(v, 10, 34, 5);
+  noodleCarton(v, 8, 34, 4, word);
   return v;
 }
-function noodleCarton(v, x, y, z) {
-  const kb = P('#c99a5e', { j: 2 }), kd = P('#a4763f', { j: 2 }), cup = C.white;
-  v.box(x, y, z, x + 34, y + 9, z + 22, kb); v.box(x + 1, y + 2, z + 1, x + 33, y + 10, z + 21, 0);
-  v.box(x + 4, y + 2, z + 21, x + 30, y + 7, z + 22, C.red); v.box(x + 7, y + 3, z + 21, x + 27, y + 6, z + 22, C.yel);
-  v.box(x - 2, y + 8, z - 1, x, y + 9, z + 22, kd); v.box(x + 34, y + 8, z - 1, x + 36, y + 9, z + 22, kd);
-  for (let i = 0; i < 4; i++) for (let k = 0; k < 2; k++) { const cx = x + 5.5 + i * 7.8, cz = z + 6.5 + k * 9.5; v.cyl('y', cx, cz, y + 2, y + 12, 3.2, (a, b) => b - y > 5 && b - y < 10 ? (i + k) % 2 ? C.org : C.red : cup, 3.8); v.cyl('y', cx, cz, y + 12, y + 13, 3.8, (i + k) % 2 ? C.yel : C.redl); }
+// 泡麵杯（桌上的和手上拿的同一個樣子）：cx cz 中心，y 底部，k 顏色
+export function cupShape(v, cx, cz, y, k = 0, open = false) {
+  const a = [C.red, P('#2f8f4a', { j: 2 }), P('#e8891c', { j: 2 })][k], w = C.white, ye = C.yel; v.cyl('y', cx, cz, y, y + 17, 6.8, (p, q) => { const h = q - y; return h < 2 ? w : h === 4 || h === 13 ? ye : h > 2 && h < 15 ? a : w; }, 9.2);
+  for (let h = 5; h < 13; h++) for (let p = -4; p <= 4; p++) { let q = 11; while (q > 0 && !v.get(Math.floor(cx) + p, y + h, Math.floor(cz) + q)) q--; if (Math.abs(p) + Math.abs(h - 8.5) * .8 < 5.4) v.set(Math.floor(cx) + p, y + h, Math.floor(cz) + q, h > 6 && h < 11 && (h + (Math.abs(p) & 1)) % 2 === 0 ? C.redd : ye); }
+  v.cyl('y', cx, cz, y + 17, y + 19, 9.8, w); if (!open) { v.cyl('y', cx, cz, y + 18, y + 20, 9.3, k === 1 ? P('#9fd36a', { j: 2 }) : C.org); v.box(cx - 5, y + 20, cz - 3, cx + 5, y + 21, cz + 4, ye); v.box(cx - 3, y + 20, cz - 1, cx + 3, y + 21, cz + 2, C.redd); v.box(cx - 2, y + 18, cz + 8, cx + 2, y + 19, cz + 12, w); }
+}
+function noodleCarton(v, x, y, z, word) {                           // 開著的泡麵箱，正面印大字，杯子露在外面
+  const kb = P('#c99a5e', { j: 2 }), kd = P('#a4763f', { j: 2 }), W = 44, D = 24; v.box(x, y, z, x + W, y + 16, z + D, kb); v.box(x + 1, y + 2, z + 1, x + W - 1, y + 17, z + D - 1, 0); v.box(x + 2, y + 1, z + D - 1, x + W - 2, y + 15, z + D, C.red); v.box(x + 2, y + 1, z + D - 1, x + W - 2, y + 2, z + D, C.yel); v.box(x + 2, y + 14, z + D - 1, x + W - 2, y + 15, z + D, C.yel);
+  if (word) { word(v, '泡', x + 14, y + 13.5, z + D, C.yel); word(v, '麵', x + 30, y + 13.5, z + D, C.yel); } v.box(x - 5, y + 15, z, x, y + 16, z + D, kd); v.box(x + W, y + 15, z, x + W + 5, y + 16, z + D, kd); cupShape(v, x + 11.5, z + 11.5, y + 4, 0); cupShape(v, x + 32.5, z + 11.5, y + 4, 1);
 }
 export function rangeHood() { const v = V(50, 26, 22); v.box(4, 8, 0, 46, 26, 12, C.steel); for (let k = 0; k < 8; k++) v.box(2 - k / 4, 8 - k, 0, 48 + k / 4, 9 - k, 12 + k * 1.2, C.steel); v.box(0, 0, 0, 50, 2, 22, C.chrome); v.box(6, 0, 4, 44, 1, 18, C.iron); v.box(14, 0, 8, 20, 1, 12, glow('#fff0c0', 9)); v.box(30, 3, 19, 44, 5, 21, C.dark); return v; }
 export function fridge() {
